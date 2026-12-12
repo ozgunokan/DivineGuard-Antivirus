@@ -1,8 +1,37 @@
 ﻿# DivineGuard
 
+> **English summary** · [Türkçe ayrıntılar aşağıda](#ne-yapar)
+
+DivineGuard is a free, open-source antivirus for Windows 10/11 (x64), written in C# / .NET 10 and licensed under GPL-2.0-only.
+
+**Features**
+- **Real-time protection:** New and modified files are scanned as soon as they are written to disk.
+- **Process protection:** Every program that starts is scanned and stopped if malicious.
+- **Deep scanning:** A libclamav-based engine runs inside the DivineGuard service and looks inside archives, documents and packed executables.
+- **Quarantine:** Detected threats are quarantined and can be restored.
+- **On-demand scans:** Quick, full and custom scans.
+- **Interfaces:** Desktop app, system tray, and command line (`divineguard`).
+- **Tamper resistance:** Protection settings can only be changed with administrator approval (UAC), so malware running as the user cannot switch protection off.
+
+**Download & install**
+1. Download `DivineGuard-<version>-win-x64.zip` from [Releases](https://github.com/ozgunokan/DivineGuard-Antivirus/releases) and extract it.
+2. Run `scripts\install-service.ps1` in an administrator PowerShell.
+
+The installer lists every system change and asks for confirmation before making any.
+
+- **Requires:** [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+- **Uninstall:** `scripts\uninstall-service.ps1`
+
+**Privacy:** There is no telemetry, and scanned files are never uploaded. The program only connects to the internet to download virus definitions, from abuse.ch MalwareBazaar and the official ClamAV mirrors. See the [Privacy policy](#privacy-policy).
+
+**Code signing:** See the [Code signing policy](#code-signing-policy).
+
+---
+
+
 Windows için açık kaynak antivirüs. C# / .NET 10. Lisans: GPL-2.0-only.
 
-**Ne yapar:**
+<a id="ne-yapar"></a>**Ne yapar:**
 - **Gerçek zamanlı koruma:** Yeni ve değişen dosyaları, diske yazılır yazılmaz tarar.
 - **Süreç koruması:** Başlayan her programı tarar, zararlıysa durdurur.
 - **Derin tarama:** Arşivlerin, belgelerin ve paketlenmiş programların içine bakar.
