@@ -1,0 +1,434 @@
+﻿using System.Text;
+using DivineGuard.Core;
+using DivineGuard.Core.Engines;
+using DivineGuard.Core.Ipc;
+using DivineGuard.Core.Quarantine;
+using DivineGuard.Core.Signatures;
+using DivineGuard.Core.Updates;
+
+Console.OutputEncoding = Encoding.UTF8;
+
+var paths = new DivineGuardPaths();
+var cmd = args.Length > 0 ? args[0].ToLowerInvariant() : "help";
+
+try
+{
+    return cmd switch
+    {
+        "scan" => Scan(args.Skip(1).ToArray()),
+        "update" => await Update(args.Skip(1).ToArray()),
+        "info" => Info(),
+        "selftest" => SelfTest(),
+        "quarantine" => await Quarantine(args.Skip(1).ToArray()),
+        "history" => History(),
+        _ => Help(),
+    };
+}
+catch (UnauthorizedAccessException ex)
+{
+    Error(ex.Message + "\nBu işlem için yönetici olarak açılmış bir komut isteminden çalıştırın.");
+    return 2;
+}
+catch (Exception ex) when (ex is InvalidDataException or IOException)
+{
+    Error(ex.Message);
+    return 2;
+}
+
+// Kurulumdan sonra veri klasörüne yalnızca servis yazabilir. Servis çalışıyorsa değiştiren işlemleri ona yaptır.
+async Task<IpcClient?> ServiceAsync()
+{
+    var c = new IpcClient();
+    return await c.GetStatusAsync() is not null ? c : null;
+}
+
+bool Report(IpcResponse r)
+{
+    if (r.Ok) return true;
+    Error(r.AdminRequired ? "Bu işlem yönetici izni ister. Yönetici olarak açılmış bir komut isteminden çalıştırın." : r.Error ?? "Servis işlemi yapamadı.");
+    return false;
+}
+
+int Help()
+{
+    Console.WriteLine("""
+        DivineGuard 0.1 — komut satırı
+
+        Kullanım:
+          divineguard scan <dosya|klasör> [--all] [--quarantine]
+                                                    Tarar. --all: temiz dosyaları da listeler.
+                                                    --quarantine: bulunan tehditleri karantinaya alır.
+          divineguard update [--full|--recent]      Virüs veritabanını günceller.
+          divineguard update --auth-key <ANAHTAR>   abuse.ch anahtarını kaydeder ve günceller.
+          divineguard info                          Virüs veritabanı ve koruma servisinin durumu.
+          divineguard selftest                      EICAR test dizesiyle motoru sınar (diske yazmaz).
+          divineguard quarantine list               Karantinadaki dosyaları listeler.
+          divineguard quarantine restore <id> [--to <yol>]
+                                                    Dosyayı geri yükler (kimliğin başı yeterli).
+          divineguard quarantine delete <id>        Karantinadaki dosyayı kalıcı olarak siler.
+          divineguard history                       Son tespitleri gösterir.
+
+        Çıkış kodları: 0 = temiz, 1 = tehdit bulundu, 2 = hata.
+        Veri klasörü: %ProgramData%\DivineGuard (DIVINEGUARD_DATA ile değiştirilebilir)
+        """);
+    return 0;
+}
+
+int Scan(string[] a)
+{
+    var target = a.FirstOrDefault(x => !x.StartsWith("--"));
+    if (target is null) { Error("Taranacak dosya veya klasör belirtin."); return 2; }
+    bool showAll = a.Contains("--all");
+
+    using var cts = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); Console.WriteLine("\nİptal ediliyor..."); };
+
+    // Servis çalışıyorsa taramayı o yapar (derin tarama motoru yalnızca serviste yüklüdür).
+    // Servis dosyaları bu kullanıcının yetkisiyle açar. Tek tek temiz dosya listesi (--all) yalnızca yerel taramada var.
+    if (!showAll && ServiceAsync().GetAwaiter().GetResult() is { } svcScan)
+        return ScanViaService(svcScan, Path.GetFullPath(target), a.Contains("--quarantine"), cts.Token).GetAwaiter().GetResult();
+
+    var scanner = ScannerFactory.Create(paths);
+    PrintSignatureStatus(scanner);
+    Write(ConsoleColor.DarkYellow, "Not: Derin tarama yalnızca koruma servisi üzerinden yapılır; bu tarama hızlı motorlarla.\n");
+    Console.WriteLine($"Taranıyor: {Path.GetFullPath(target)}\n");
+
+    var gate = new object();
+    var summary = scanner.ScanPath(target, r =>
+    {
+        lock (gate)
+        {
+            switch (r.Verdict)
+            {
+                case Verdict.Infected:
+                    Write(ConsoleColor.Red, $"[TEHDİT] {r.Path}\n         {r.ThreatName} ({r.Engine} motoru)\n");
+                    break;
+                case Verdict.Error:
+                    if (showAll) Write(ConsoleColor.DarkYellow, $"[HATA]   {r.Path}: {r.Message}\n");
+                    break;
+                case Verdict.Skipped:
+                    if (showAll) Write(ConsoleColor.DarkGray, $"[ATLANDI] {r.Path}: {r.Message}\n");
+                    break;
+                default:
+                    if (showAll) Write(ConsoleColor.DarkGreen, $"[TEMİZ]  {r.Path}\n");
+                    break;
+            }
+        }
+    }, cts.Token);
+
+    Console.WriteLine();
+    Console.WriteLine($"Taranan: {summary.Scanned:N0}  Tehdit: {summary.Infected:N0}  Atlanan: {summary.Skipped:N0}  " +
+                      $"Okunamayan: {summary.Errors:N0}  Süre: {summary.Elapsed.TotalSeconds:0.0} sn");
+    if (summary.Infected > 0)
+    {
+        Write(ConsoleColor.Red, $"{summary.Infected} tehdit bulundu.\n");
+        if (a.Contains("--quarantine") && ServiceAsync().GetAwaiter().GetResult() is { } svc)
+        {
+            foreach (var t in summary.Threats)
+            {
+                var r = svc.SendAsync(IpcCommands.HandleThreat, new() { ["path"] = t.Path }).GetAwaiter().GetResult();
+                var ev = r.Ok ? r.As<DetectionEvent>() : null;
+                Console.WriteLine(ev is null ? $"  Karantinaya alınamadı: {t.Path} — {r.Error}"
+                    : $"  {ev.Action}: {ev.Path}{(ev.QuarantineId is null ? "" : $" (kimlik {ev.QuarantineId})")}{(ev.Error is null ? "" : $" — {ev.Error}")}");
+            }
+        }
+        else if (a.Contains("--quarantine"))
+        {
+            var handler = new ThreatHandler(paths, () => ThreatAction.Quarantine);
+            foreach (var t in summary.Threats)
+            {
+                var ev = handler.HandleAsync(t, "Elle tarama").GetAwaiter().GetResult();
+                Console.WriteLine($"  {ev.Action}: {ev.Path}{(ev.QuarantineId is null ? "" : $" (kimlik {ev.QuarantineId})")}{(ev.Error is null ? "" : $" — {ev.Error}")}");
+            }
+        }
+        else Console.WriteLine("Karantinaya almak için komutu --quarantine ile tekrar çalıştırın.");
+        return 1;
+    }
+    Write(ConsoleColor.Green, "Tehdit bulunamadı.\n");
+    return summary.Scanned == 0 && summary.Errors > 0 ? 2 : 0;
+}
+
+async Task<int> ScanViaService(IpcClient svc, string target, bool quarantine, CancellationToken ct)
+{
+    var status = await svc.GetStatusAsync();
+    Console.WriteLine($"Motorlar: hızlı imzalar ({status?.Signatures:N0} hash), derin tarama: {status?.DeepText ?? "bilinmiyor"}");
+    Console.WriteLine($"Taranıyor (koruma servisi): {target}\n");
+    var start = await svc.SendAsync(IpcCommands.ScanStart,
+        new() { ["paths"] = System.Text.Json.JsonSerializer.Serialize(new[] { target }, IpcJson.Options) });
+    if (!Report(start) || start.As<string>() is not { } id) return 2;
+
+    ScanJobStatus? st = null;
+    int shown = 0;
+    bool cancelSent = false;
+    while (true)
+    {
+        try { await Task.Delay(250, ct); }
+        catch (OperationCanceledException)
+        {
+            if (!cancelSent) { cancelSent = true; await svc.SendAsync(IpcCommands.ScanCancel, new() { ["id"] = id }); }
+        }
+        var r = await svc.SendAsync(IpcCommands.ScanStatus, new() { ["id"] = id });
+        if (r.As<ScanJobStatus>() is not { } now) { Error("Servisle bağlantı koptu; tarama yarıda kaldı."); return 2; }
+        st = now;
+        foreach (var t in st.Threats.Skip(shown))
+            Write(ConsoleColor.Red, $"[TEHDİT] {t.Path}\n         {t.ThreatName} ({t.Engine} motoru)\n");
+        shown = st.Threats.Count;
+        if (st.Done) break;
+    }
+
+    Console.WriteLine();
+    Console.WriteLine($"Taranan: {st.Scanned:N0}  Tehdit: {st.Threats.Count:N0}  Atlanan: {st.Skipped:N0}  " +
+                      $"Okunamayan: {st.Errors:N0}  Süre: {st.ElapsedSeconds:0.0} sn{(st.Cancelled ? "  (iptal edildi)" : "")}");
+    if (!st.DeepScanActive) Write(ConsoleColor.DarkYellow, "Not: Derin tarama motoru hazır değildi; tarama hızlı motorlarla yapıldı.\n");
+    if (st.Threats.Count > 0)
+    {
+        Write(ConsoleColor.Red, $"{st.Threats.Count} tehdit bulundu.\n");
+        if (quarantine)
+            foreach (var t in st.Threats)
+            {
+                var r = await svc.SendAsync(IpcCommands.HandleThreat, new() { ["path"] = t.Path });
+                var ev = r.Ok ? r.As<DetectionEvent>() : null;
+                Console.WriteLine(ev is null ? $"  Karantinaya alınamadı: {t.Path} — {r.Error}"
+                    : $"  {ev.Action}: {ev.Path}{(ev.QuarantineId is null ? "" : $" (kimlik {ev.QuarantineId})")}{(ev.Error is null ? "" : $" — {ev.Error}")}");
+            }
+        else Console.WriteLine("Karantinaya almak için komutu --quarantine ile tekrar çalıştırın.");
+        return 1;
+    }
+    Write(ConsoleColor.Green, "Tehdit bulunamadı.\n");
+    return st.Scanned == 0 && st.Errors > 0 ? 2 : 0;
+}
+
+async Task<int> Update(string[] a)
+{
+    int k = Array.IndexOf(a, "--auth-key");
+    var client = await ServiceAsync();
+    if (k >= 0)
+    {
+        if (k + 1 >= a.Length || string.IsNullOrWhiteSpace(a[k + 1])) { Error("--auth-key sonrasında anahtar yazın."); return 2; }
+        if (client is not null)
+        {
+            var cur = (await client.SendAsync(IpcCommands.SettingsGet)).As<SettingsView>();
+            if (cur is null) { Error("Servisten ayarlar alınamadı."); return 2; }
+            var set = await client.SendAsync(IpcCommands.SettingsSet,
+                new() { ["settings"] = System.Text.Json.JsonSerializer.Serialize(cur with { NewAuthKey = a[k + 1].Trim() }, IpcJson.Options) });
+            if (!Report(set)) return 2;
+        }
+        else
+        {
+            paths.EnsureCreated();
+            var s = Settings.Load(paths);
+            s.AbuseChAuthKey = a[k + 1].Trim();
+            s.Save(paths);
+        }
+        Console.WriteLine("Auth-Key kaydedildi.");
+    }
+
+    var kind = a.Contains("--full") ? UpdateKind.Full : a.Contains("--recent") ? UpdateKind.Recent : UpdateKind.Auto;
+
+    // Servis çalışıyorsa güncellemeyi o yapsın: kurulumdan sonra veri klasörüne yalnızca servis yazabilir.
+    if (client is not null)
+    {
+        var req = await client.SendAsync(IpcCommands.UpdateNow, kind == UpdateKind.Full ? new() { ["kind"] = "full" } : null);
+        if (!req.Ok) { Error(req.Error ?? "Servis güncellemeyi başlatamadı."); return 2; }
+        Console.WriteLine("Koruma servisi güncellemeyi yapıyor...");
+        string? lastMsg = null;
+        ServiceStatus? st;
+        do
+        {
+            await Task.Delay(1000);
+            st = await client.GetStatusAsync();
+            if (st?.UpdateProgress is { } p && p != lastMsg) Console.WriteLine(lastMsg = p);
+        } while (st?.UpdateInProgress == true);
+        var m = SignatureManifest.Load(paths);
+        Console.WriteLine($"İmzalar: {st?.Signatures:N0}");
+        if (m.LastError is not null) { Write(ConsoleColor.DarkYellow, $"Not: {m.LastError}\n"); }
+        return 0;
+    }
+
+    var updater = new SignatureUpdater(paths);
+    var result = await updater.UpdateAsync(kind, new Progress<string>(m => Console.WriteLine(m)));
+
+    switch (result.Status)
+    {
+        case UpdateStatus.Updated:
+            Write(ConsoleColor.Green, result.Message + $" (+{result.Added:N0} yeni)\n");
+            return 0;
+        case UpdateStatus.UpToDate:
+            Console.WriteLine(result.Message);
+            return 0;
+        default:
+            Error(result.Message);
+            return 2;
+    }
+}
+
+int Info()
+{
+    var m = SignatureManifest.Load(paths);
+    var db = HashDatabase.Load(paths.BulkHashDb);
+    var custom = HashEngine.LoadNamedList(paths.CustomHashList);
+    Console.WriteLine($"Veri klasörü     : {paths.Root}");
+    Console.WriteLine($"MalwareBazaar    : {db.Count:N0} imza, {db.KnownFamilyCount:N0} aile");
+    Console.WriteLine($"Özel imzalar     : {custom.Count:N0} ({paths.CustomHashList})");
+    Console.WriteLine($"Son tam güncelleme: {Fmt(m.LastFullUpdate)}");
+    Console.WriteLine($"Son kısa güncelleme: {Fmt(m.LastRecentUpdate)}");
+    Console.WriteLine($"Auth-Key         : {(string.IsNullOrEmpty(Settings.Load(paths).EffectiveAuthKey) ? "yok" : "kayıtlı")}");
+    if (m.LastError is not null) Write(ConsoleColor.DarkYellow, $"Son hata         : {m.LastError}\n");
+    var live = new IpcClient().GetStatusAsync().GetAwaiter().GetResult();
+    string quarantined;
+    try { quarantined = $"{(live?.QuarantineCount ?? new QuarantineStore(paths).List().Count):N0} dosya"; }
+    catch (UnauthorizedAccessException) { quarantined = "görülemiyor (servis kapalı, yönetici izni gerekir)"; }
+    Console.WriteLine($"Karantina        : {quarantined}");
+
+    Console.WriteLine();
+    if (live is not null)
+    {
+        Write(ConsoleColor.Green, $"Koruma servisi  : ÇALIŞIYOR ✓ (sürüm {live.Version}{(live.RunningElevated ? "" : ", yönetici değil")})\n");
+        Console.WriteLine($"Gerçek zamanlı   : {(live.RealTimeActive ? "açık" : "KAPALI")} — {live.FilesScanned:N0} dosya tarandı");
+        if (live.RealTimeActive) Console.WriteLine($"İzlenen klasörler: {string.Join(", ", live.WatchedFolders)}");
+        Console.WriteLine($"Süreç koruması   : {live.ProcessGuardMode}");
+        Console.WriteLine($"Derin tarama     : {live.DeepText}{(live.DeepReady ? $" — {(live.DeepMode == "Full" ? "tam" : "hafif")} mod, veritabanı {live.DeepDbVersion}" : "")}");
+        if (live.DeepState is "Failed" or "NotInstalled" && live.DeepDetail is { } dd) Write(ConsoleColor.DarkYellow, $"Derin tarama notu: {dd}\n");
+        Console.WriteLine($"Tehdit eylemi    : {(live.ThreatAction == ThreatAction.Quarantine ? "karantinaya al" : "sadece bildir")}");
+        if (live.UpdateInProgress) Console.WriteLine($"Güncelleme       : sürüyor — {live.UpdateProgress}");
+    }
+    else
+    {
+        var statusFile = Path.Combine(paths.LogsDir, "status.json");
+        var last = File.Exists(statusFile) ? File.GetLastWriteTime(statusFile).ToString("dd.MM.yyyy HH:mm") : null;
+        Write(ConsoleColor.DarkYellow, last is null ? "Koruma servisi  : hiç çalışmadı\n" : $"Koruma servisi  : ÇALIŞMIYOR (son görülme {last})\n");
+    }
+    return 0;
+
+    static string Fmt(DateTimeOffset? t) => t?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "hiç";
+}
+
+int SelfTest()
+{
+    var scanner = ScannerFactory.Create(paths);
+    var eicar = EicarEngine.CreateTestBytes();
+    var clean = Encoding.ASCII.GetBytes("Bu dosya temizdir.");
+
+    var r1 = scanner.ScanStream(new MemoryStream(eicar), "<bellek:eicar>");
+    var r2 = scanner.ScanStream(new MemoryStream(clean), "<bellek:temiz>");
+
+    bool ok = r1.IsThreat && r1.ThreatName == EicarEngine.ThreatName && r2.Verdict == Verdict.Clean;
+    Console.WriteLine($"EICAR örneği : {(r1.IsThreat ? "yakalandı ✓ " + r1.ThreatName : "YAKALANMADI ✗")}");
+    Console.WriteLine($"Temiz örnek  : {(r2.Verdict == Verdict.Clean ? "temiz ✓" : "YANLIŞ ALARM ✗ " + r2.ThreatName)}");
+    // Derin tarama motoru serviste: servis EICAR'ı bellekte, sıkıştırılmış hâlde ona sınatır.
+    var deep = ServiceAsync().GetAwaiter().GetResult()?.SendAsync(IpcCommands.SelfTest).GetAwaiter().GetResult();
+    if (deep is { Ok: true } && deep.As<string>() is { } name)
+        Console.WriteLine($"Derin tarama : yakalandı ✓ {name} (zip içinde)");
+    else if (deep is { Ok: false, Error: { } why } && !why.Contains("hazır değil"))
+    {
+        Console.WriteLine($"Derin tarama : YAKALANMADI ✗ {why}");
+        ok = false;
+    }
+    else Console.WriteLine($"Derin tarama : {(deep is null ? "servis çalışmıyor" : "hazır değil")} (atlandı)");
+    PrintSignatureStatus(scanner);
+    Write(ok ? ConsoleColor.Green : ConsoleColor.Red, ok ? "Öz-sınama başarılı.\n" : "Öz-sınama BAŞARISIZ.\n");
+    return ok ? 0 : 2;
+}
+
+async Task<int> Quarantine(string[] a)
+{
+    var sub = a.Length > 0 ? a[0].ToLowerInvariant() : "list";
+    if (await ServiceAsync() is { } svc) return await QuarantineViaService(svc, sub, a);
+
+    var store = new QuarantineStore(paths);
+    switch (sub)
+    {
+        case "list":
+            var items = store.List();
+            if (items.Count == 0) { Console.WriteLine("Karantina boş."); return 0; }
+            foreach (var i in items)
+                Console.WriteLine($"{i.Id[..20]}  {i.QuarantinedAt.ToLocalTime():dd.MM.yyyy HH:mm}  {i.ThreatName}\n" +
+                                  $"{"",20}  {i.OriginalPath} ({i.Length:N0} bayt)");
+            Console.WriteLine($"\nToplam {items.Count} dosya. Kimliğin ilk karakterleri yeterlidir.");
+            return 0;
+
+        case "restore":
+            if (a.Length < 2) { Error("Kimlik belirtin: quarantine restore <id>"); return 2; }
+            var item = store.Find(a[1]);
+            if (item is null) { Error($"Karantinada bulunamadı veya kimlik birden fazla öğeyle eşleşiyor: {a[1]}"); return 2; }
+            // Önce izin listesine ekle; yoksa gerçek zamanlı koruma dosyayı hemen yine karantinaya alır.
+            if (Hash256.TryParse(item.Sha256, out var h))
+                new AllowList(paths.AllowList).Add(h, $"geri yüklendi: {item.ThreatName}");
+            int to = Array.IndexOf(a, "--to");
+            var dest = store.Restore(item.Id, to >= 0 && to + 1 < a.Length ? a[to + 1] : null);
+            Write(ConsoleColor.Yellow, $"Geri yüklendi: {dest}\n");
+            Console.WriteLine($"Dosya izin listesine eklendi ({paths.AllowList}); artık tehdit sayılmayacak.");
+            return 0;
+
+        case "delete":
+            if (a.Length < 2) { Error("Kimlik belirtin: quarantine delete <id>"); return 2; }
+            store.Remove(a[1]);
+            Console.WriteLine("Kalıcı olarak silindi.");
+            return 0;
+
+        default:
+            Error($"Bilinmeyen karantina komutu: {sub}");
+            return 2;
+    }
+}
+
+async Task<int> QuarantineViaService(IpcClient svc, string sub, string[] a)
+{
+    var list = await svc.SendAsync(IpcCommands.QuarantineList);
+    if (!Report(list)) return 2;
+    var items = list.As<List<QuarantineInfo>>() ?? [];
+    if (sub == "list")
+    {
+        if (items.Count == 0) { Console.WriteLine("Karantina boş."); return 0; }
+        foreach (var i in items)
+            Console.WriteLine($"{i.Id[..20]}  {i.QuarantinedAt.ToLocalTime():dd.MM.yyyy HH:mm}  {i.ThreatName}\n" +
+                              $"{"",20}  {i.OriginalPath} ({i.Length:N0} bayt)");
+        Console.WriteLine($"\nToplam {items.Count} dosya. Kimliğin ilk karakterleri yeterlidir.");
+        return 0;
+    }
+    if (sub is not ("restore" or "delete")) { Error($"Bilinmeyen karantina komutu: {sub}"); return 2; }
+    if (a.Length < 2) { Error($"Kimlik belirtin: quarantine {sub} <id>"); return 2; }
+    var match = items.Where(i => i.Id.StartsWith(a[1], StringComparison.OrdinalIgnoreCase)).ToList();
+    if (match.Count != 1) { Error($"Karantinada bulunamadı veya kimlik birden fazla öğeyle eşleşiyor: {a[1]}"); return 2; }
+
+    var args = new Dictionary<string, string> { ["id"] = match[0].Id };
+    int to = Array.IndexOf(a, "--to");
+    if (sub == "restore" && to >= 0 && to + 1 < a.Length) args["to"] = Path.GetFullPath(a[to + 1]);
+    var r = await svc.SendAsync(sub == "restore" ? IpcCommands.QuarantineRestore : IpcCommands.QuarantineDelete, args);
+    if (!Report(r)) return 2;
+    if (sub == "restore")
+    {
+        Write(ConsoleColor.Yellow, $"Geri yüklendi: {r.As<string>() ?? match[0].OriginalPath}\n");
+        Console.WriteLine("Dosya izin listesine eklendi; artık tehdit sayılmayacak.");
+    }
+    else Console.WriteLine("Kalıcı olarak silindi.");
+    return 0;
+}
+
+int History()
+{
+    var events = new ThreatHandler(paths).ReadHistory(50);
+    if (events.Count == 0) { Console.WriteLine("Henüz tespit yok."); return 0; }
+    foreach (var e in events)
+        Console.WriteLine($"{e.Time.ToLocalTime():dd.MM.yyyy HH:mm:ss}  {e.ThreatName}  [{e.Action}]  {e.Source}\n    {e.Path}");
+    return 0;
+}
+
+void PrintSignatureStatus(Scanner scanner)
+{
+    var hash = scanner.Engines.OfType<HashEngine>().FirstOrDefault();
+    var count = hash?.SignatureCount ?? 0;
+    Console.WriteLine($"Motorlar: {string.Join(", ", scanner.Engines.Select(e => e.Name))} — {count:N0} hash imzası");
+    if (count == 0)
+        Write(ConsoleColor.DarkYellow, "Uyarı: Hash imzası yok. 'divineguard update --auth-key <ANAHTAR>' ile indirin.\n");
+}
+
+static void Write(ConsoleColor color, string text)
+{
+    var old = Console.ForegroundColor;
+    Console.ForegroundColor = color;
+    Console.Write(text);
+    Console.ForegroundColor = old;
+}
+
+static void Error(string msg) => Write(ConsoleColor.Red, "Hata: " + msg + "\n");

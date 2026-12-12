@@ -1,0 +1,23 @@
+# Her gönderimde ve çekme isteğinde derler ve testleri çalıştırır.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Derle
+        run: dotnet build DivineGuard.slnx -c Release
+      - name: Test
+        run: dotnet test tests/DivineGuard.Tests -c Release --no-build

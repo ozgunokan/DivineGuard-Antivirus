@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration. SignPath'te projeye "Artifact configuration" olarak yapıştırılır
+  (SignPath bunu depodan okumaz; burada sürüm takibi için duruyor).
+  Yalnızca DivineGuard'ın kendi dosyaları imzalanır; .NET ve diğer kütüphaneler zaten yayıncılarınca imzalı.
+  Her dosyada ürün adı "DivineGuard" ve sürüm, etiketteki sürüm olmak zorunda (SignPath şartı).
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <!-- Not: powershell-file-set öğesini SignPath arayüzünden indirilebilen şemayla doğrulayın. -->
+  <zip-file>
+    <pe-file-set product-name="DivineGuard" product-version="${version}">
+      <include path="service/DivineGuardService.exe" />
+      <include path="service/DivineGuardService.dll" />
+      <include path="service/DivineGuard.Core.dll" />
+      <include path="app/DivineGuard.exe" />
+      <include path="app/DivineGuard.dll" />
+      <include path="app/DivineGuard.Core.dll" />
+      <include path="cli/divineguard.exe" />
+      <include path="cli/divineguard.dll" />
+      <include path="cli/DivineGuard.Core.dll" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+    <powershell-file-set>
+      <include path="scripts/install-service.ps1" />
+      <include path="scripts/uninstall-service.ps1" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </powershell-file-set>
+  </zip-file>
+</artifact-configuration>

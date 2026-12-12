@@ -1,0 +1,93 @@
+# Sürüm yayınlama: "v1.2.3" etiketi gönderilince paketi derler, SignPath'e imzalatır (her sürüm SignPath'te
+# elle onaylanır) ve imzalı paketi GitHub Releases'e koyar.
+#
+# Gerekli ayarlar (GitHub > Settings > Secrets and variables > Actions):
+#   Secret   SIGNPATH_API_TOKEN          SignPath'te "submitter" yetkili kullanıcının API anahtarı
+#   Variable SIGNPATH_ORGANIZATION_ID    SignPath kuruluş kimliği
+#   Variable SIGNPATH_PROJECT_SLUG       SignPath proje adı (ör. DivineGuard)
+#   Variable SIGNPATH_POLICY_SLUG        imzalama politikası (ör. release-signing)
+# SIGNPATH_PROJECT_SLUG tanımlı değilse sürüm İMZASIZ yayınlanır ve notlarda bu açıkça yazılır
+# (SignPath başvurusundan önceki ilk sürümler için).
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write   # sürüm oluşturmak için
+  actions: read     # SignPath'in yüklenen paketi okuyabilmesi için
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Sürümü etiketten al
+        id: ver
+        shell: pwsh
+        run: |
+          $v = '${{ github.ref_name }}'.TrimStart('v')
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Etiket v1.2.3 biçiminde olmalı: ${{ github.ref_name }}" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Test
+        run: dotnet test tests/DivineGuard.Tests -c Release
+
+      - name: Paketi derle
+        shell: pwsh
+        run: ./scripts/build-package.ps1 -Version ${{ steps.ver.outputs.version }} -OutDir artifacts/package
+
+      - name: İmzasız paketi yükle
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: DivineGuard-unsigned
+          path: artifacts/package/
+          if-no-files-found: error
+
+      - name: SignPath ile imzala
+        if: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: '${{ vars.SIGNPATH_ORGANIZATION_ID }}'
+          project-slug: '${{ vars.SIGNPATH_PROJECT_SLUG }}'
+          signing-policy-slug: '${{ vars.SIGNPATH_POLICY_SLUG }}'
+          github-artifact-id: '${{ steps.upload-unsigned.outputs.artifact-id }}'
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 86400   # elle onay bir gün sürebilir
+          output-artifact-directory: artifacts/signed
+          parameters: |
+            version: ${{ toJSON(steps.ver.outputs.version) }}
+
+      - name: İmzaları doğrula ve zip'le
+        id: pack
+        shell: pwsh
+        env:
+          SIGNED: ${{ vars.SIGNPATH_PROJECT_SLUG != '' }}
+        run: |
+          $dir = 'artifacts/package'
+          $note = 'Bu sürüm kod imzasız yayınlandı (SignPath imzası henüz yok).'
+          if ($env:SIGNED -eq 'true') {
+            $dir = 'artifacts/signed'
+            $bad = Get-ChildItem $dir -Recurse -Include 'DivineGuard*.exe','DivineGuard*.dll','divineguard.exe' |
+              Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' }
+            if ($bad) { throw "İmzasız dosya: $($bad.Name -join ', ')" }
+            $note = 'Free code signing provided by SignPath.io, certificate by SignPath Foundation.'
+          }
+          Compress-Archive "$dir/*" "DivineGuard-${{ steps.ver.outputs.version }}-win-x64.zip"
+          "note=$note" >> $env:GITHUB_OUTPUT
+
+      - name: GitHub sürümü oluştur
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: >
+          gh release create '${{ github.ref_name }}' "DivineGuard-${{ steps.ver.outputs.version }}-win-x64.zip"
+          --title "DivineGuard ${{ steps.ver.outputs.version }}"
+          --notes "Kurulum: zip'i açın, yönetici PowerShell'de scripts\install-service.ps1 çalıştırın. Gereksinim: Windows 10/11 x64, .NET 10 Desktop Runtime. ${{ steps.pack.outputs.note }} Code signing policy: https://github.com/${{ github.repository }}#code-signing-policy"

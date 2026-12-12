@@ -1,0 +1,57 @@
+﻿<Window x:Class="DivineGuard.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DivineGuard" Width="1180" Height="760" MinWidth="980" MinHeight="620"
+        Background="{StaticResource Bg}" WindowStartupLocation="CenterScreen"
+        Icon="pack://application:,,,/Assets/divineguard.ico"
+        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+    <Grid Background="{StaticResource Bg}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="236" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Kenar çubuğu -->
+        <Border Background="{StaticResource Sidebar}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="16,22,16,18">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,28">
+                    <Viewbox Width="36" Height="36">
+                        <Canvas Width="100" Height="100">
+                            <Path Data="{StaticResource ShieldGeometry}" Fill="{StaticResource ShieldFill}" Stroke="{StaticResource RimGradient}" StrokeThickness="5" StrokeLineJoin="Round" />
+                            <Path Data="{StaticResource CrownGeometry}" Stroke="{StaticResource CrownGradient}" StrokeThickness="6.5"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round">
+                                <Path.Effect>
+                                    <DropShadowEffect Color="#3B9CFF" BlurRadius="8" ShadowDepth="0" Opacity="0.9" />
+                                </Path.Effect>
+                            </Path>
+                        </Canvas>
+                    </Viewbox>
+                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="DivineGuard" FontFamily="{StaticResource DisplayFont}" FontSize="19" FontWeight="SemiBold" />
+                        <TextBlock Text="Antivirüs" Style="{StaticResource Label}" Margin="0,1,0,0" />
+                    </StackPanel>
+                </StackPanel>
+
+                <Border DockPanel.Dock="Bottom" Background="#121A30" CornerRadius="10" Padding="12,10">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{StaticResource Muted}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="StatusText" Text="Bağlanıyor..." FontSize="12.5" Margin="8,0,0,0" />
+                        </StackPanel>
+                        <TextBlock x:Name="VersionText" Text="Sürüm 0.1.0" Style="{StaticResource Label}" Margin="16,4,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <StackPanel x:Name="Nav">
+                    <RadioButton x:Name="NavHome" Content="Genel Bakış" Tag="&#xE80F;" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavScan" Content="Tarama" Tag="&#xE721;" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavQuarantine" Content="Karantina" Tag="&#xE72E;" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavHistory" Content="Geçmiş" Tag="&#xE81C;" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavSettings" Content="Ayarlar" Tag="&#xE713;" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <ContentControl x:Name="PageHost" Grid.Column="1" Focusable="False" />
+    </Grid>
+</Window>

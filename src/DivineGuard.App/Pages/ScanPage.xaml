@@ -1,0 +1,140 @@
+<UserControl x:Class="DivineGuard.App.Pages.ScanPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style x:Key="ScanCard" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{StaticResource Card}" BorderBrush="{StaticResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="12" Padding="22">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHover}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#3B4A75" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="36,30,36,30">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="Tarama" Style="{StaticResource H1}" />
+            <TextBlock Text="Dosyalarınızı bilinen zararlılara karşı tarayın." Style="{StaticResource MutedText}" Margin="0,4,0,22" />
+        </StackPanel>
+
+        <!-- 1) Tarama türü seçimi -->
+        <StackPanel x:Name="ChoosePanel" Grid.Row="1">
+            <UniformGrid Columns="3" Margin="-6,0">
+                <Button Style="{StaticResource ScanCard}" Click="Quick_Click">
+                    <StackPanel>
+                        <TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="26" Foreground="{StaticResource Accent}" />
+                        <TextBlock Text="Hızlı Tarama" Style="{StaticResource H2}" Margin="0,14,0,6" />
+                        <TextBlock Text="İndirilenler, Masaüstü, Belgeler, geçici klasörler, açılışta başlayan ve şu an çalışan programlar. Birkaç dakika sürer."
+                                   Style="{StaticResource MutedText}" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource ScanCard}" Click="Full_Click">
+                    <StackPanel>
+                        <TextBlock Text="&#xEDA2;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="26" Foreground="{StaticResource Accent}" />
+                        <TextBlock Text="Tam Tarama" Style="{StaticResource H2}" Margin="0,14,0,6" />
+                        <TextBlock Text="Tüm sabit disklerdeki bütün dosyalar. Disk boyutuna göre uzun sürebilir."
+                                   Style="{StaticResource MutedText}" />
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource ScanCard}" Click="Custom_Click">
+                    <StackPanel>
+                        <TextBlock Text="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="26" Foreground="{StaticResource Accent}" />
+                        <TextBlock Text="Özel Tarama" Style="{StaticResource H2}" Margin="0,14,0,6" />
+                        <TextBlock Text="Seçtiğiniz bir klasörü (örneğin bir USB belleği) tarayın."
+                                   Style="{StaticResource MutedText}" />
+                    </StackPanel>
+                </Button>
+            </UniformGrid>
+            <TextBlock x:Name="LastScanText" Style="{StaticResource MutedText}" Margin="0,16,0,0" />
+        </StackPanel>
+
+        <!-- 2) Tarama sürüyor -->
+        <Border x:Name="RunPanel" Grid.Row="1" Visibility="Collapsed" Style="{StaticResource CardBorder}" VerticalAlignment="Top" Padding="28">
+            <StackPanel>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="İptal" Style="{StaticResource SecondaryButton}" Click="Cancel_Click" VerticalAlignment="Center" />
+                    <StackPanel>
+                        <TextBlock x:Name="RunTitle" Text="Hızlı tarama sürüyor" Style="{StaticResource H2}" FontSize="20" />
+                        <TextBlock x:Name="RunElapsed" Text="0:00" Style="{StaticResource MutedText}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </DockPanel>
+                <ProgressBar x:Name="RunProgress" IsIndeterminate="True" Margin="0,22,0,14" />
+                <TextBlock x:Name="RunCurrent" Style="{StaticResource MutedText}" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                <UniformGrid Columns="3" Margin="0,20,0,0">
+                    <StackPanel>
+                        <TextBlock Text="TARANAN" Style="{StaticResource Label}" />
+                        <TextBlock x:Name="RunScanned" Text="0" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0" />
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="TEHDİT" Style="{StaticResource Label}" />
+                        <TextBlock x:Name="RunThreats" Text="0" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0" />
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="OKUNAMAYAN" Style="{StaticResource Label}" />
+                        <TextBlock x:Name="RunErrors" Text="0" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{StaticResource Muted}" />
+                    </StackPanel>
+                </UniformGrid>
+            </StackPanel>
+        </Border>
+
+        <!-- 3) Sonuç -->
+        <DockPanel x:Name="ResultPanel" Grid.Row="1" Visibility="Collapsed">
+            <Border DockPanel.Dock="Top" Style="{StaticResource CardBorder}" Padding="24">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="QuarantineAllButton" Content="Tümünü karantinaya al" Style="{StaticResource PrimaryButton}" Click="QuarantineAll_Click" Margin="0,0,10,0" />
+                        <Button Content="Yeni tarama" Style="{StaticResource SecondaryButton}" Click="NewScan_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="ResultIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="34" VerticalAlignment="Center" Margin="0,0,18,0" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="ResultTitle" Style="{StaticResource H2}" FontSize="20" />
+                        <TextBlock x:Name="ResultSub" Style="{StaticResource MutedText}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <TextBlock x:Name="ResultNote" DockPanel.Dock="Top" Style="{StaticResource MutedText}" Margin="4,12,0,0" Visibility="Collapsed" />
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,12,0,0">
+                <ItemsControl x:Name="ThreatList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource CardBorder}" Padding="16,12" Margin="0,0,0,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="&#xE730;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{StaticResource Bad}"
+                                               FontSize="16" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{Binding ThreatName}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Path}" Style="{StaticResource MutedText}" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="2" Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontSize="12.5"
+                                               VerticalAlignment="Center" Margin="16,0,0,0" MaxWidth="260" TextWrapping="Wrap" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
+</UserControl>

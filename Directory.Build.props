@@ -1,0 +1,17 @@
+<Project>
+  <!--
+    Tüm projeler için ortak ürün bilgileri. SignPath, imzalanan her dosyada ürün adının ve sürümünün aynı
+    olmasını şart koşar: sürüm yalnızca buradan (veya derlemede -p:Version=... ile) verilir.
+  -->
+  <PropertyGroup>
+    <Product>DivineGuard</Product>
+    <Version>0.1.0</Version>
+    <Company>DivineGuard project</Company>
+    <Copyright>Copyright (c) DivineGuard contributors. GPL-2.0-only.</Copyright>
+    <PackageLicenseExpression>GPL-2.0-only</PackageLicenseExpression>
+    <Deterministic>true</Deterministic>
+    <!-- Sürüm bilgisine "+commit" eklenmesin: SignPath ürün sürümünü etiketteki sürümle birebir karşılaştırır. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+</Project>

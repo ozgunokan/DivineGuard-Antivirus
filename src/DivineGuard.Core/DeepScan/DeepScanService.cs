@@ -1,0 +1,251 @@
+using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+
+namespace DivineGuard.Core.DeepScan;
+
+public enum DeepScanState { Disabled, NotInstalled, Downloading, Loading, Ready, Failed }
+
+/// <summary>
+/// Derin tarama motorunu servis içinde yönetir: ilk açılışta imzaları indirir, belleğe yükler, 4 saatte bir
+/// günceller ve imzalar değiştiyse yeniden yükler. Ayrı bir arka plan programı veya ağ portu yoktur; yalnızca
+/// güncelleme sırasında birkaç saniyeliğine gizli bir güncelleyici çalışır.
+/// </summary>
+public sealed class DeepScanService : IAsyncDisposable
+{
+    /// <summary>Kurulum betiği güncelleyiciyi bu adla kopyalar. Geliştirmede paketin özgün adı da kabul edilir.</summary>
+    public static readonly string[] UpdaterNames = ["dgupdate.exe", "freshclam.exe"];
+    private static readonly TimeSpan UpdateInterval = TimeSpan.FromHours(4);
+
+    private readonly string _installDir;
+    private readonly string _dataDir;
+    private readonly Action<string> _log;
+    private readonly SemaphoreSlim _loadLock = new(1, 1);
+    private CancellationTokenSource? _cts;
+    private Task? _loop;
+    private DeepScanEngine? _engine;
+    private volatile bool _ready;
+    private DateTime _loadedStamp;
+    private DeepScanMode _mode;
+
+    public DeepScanService(string installDir, string dataDir, DeepScanMode mode, Action<string> log)
+    {
+        _installDir = installDir;
+        _dataDir = dataDir;
+        _mode = mode;
+        _log = log;
+    }
+
+    public DeepScanState State { get; private set; } = DeepScanState.Disabled;
+    public string? Detail { get; private set; }
+    public DeepScanMode Mode => _mode;
+    public uint Signatures => _engine?.SignatureCount ?? 0;
+    public uint DatabaseVersion => _engine?.DatabaseVersion ?? 0;
+    public DateTimeOffset? DatabaseTime => _engine?.DatabaseTime;
+    public DateTimeOffset? LastUpdateCheck { get; private set; }
+
+    /// <summary>Hazırsa motor, değilse null. Tarayıcı bunu her dosyada sorar.</summary>
+    public DeepScanEngine? Engine => _ready ? _engine : null;
+
+    public event Action? StateChanged;
+
+    public string DatabaseDir => Path.Combine(_dataDir, "db");
+    public string TempDir => Path.Combine(_dataDir, "tmp");
+    public string UpdateConf => Path.Combine(_dataDir, "update.conf");
+    private string? UpdaterExe => UpdaterNames.Select(n => Path.Combine(_installDir, n)).FirstOrDefault(File.Exists);
+
+    public void Start()
+    {
+        if (_loop is not null) return;
+        _cts = new CancellationTokenSource();
+        _loop = Task.Run(() => RunAsync(_cts.Token));
+    }
+
+    /// <summary>Hafif/Tam modunu değiştirir; motor hazırsa imzalar yeni moda göre yeniden yüklenir.</summary>
+    public async Task SetModeAsync(DeepScanMode mode)
+    {
+        if (mode == _mode) return;
+        _mode = mode;
+        if (_engine is not null) await LoadAsync("mod değişti");
+    }
+
+    private void Set(DeepScanState state, string? detail = null)
+    {
+        bool changed = State != state;
+        State = state;
+        Detail = detail;
+        _ready = state == DeepScanState.Ready;
+        if (changed) StateChanged?.Invoke();
+    }
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        if (!File.Exists(Path.Combine(_installDir, "libclamav.dll")) || UpdaterExe is null)
+        {
+            Set(DeepScanState.NotInstalled, "Derin tarama motoru kurulu değil: " + _installDir);
+            return;
+        }
+        try
+        {
+            Directory.CreateDirectory(DatabaseDir);
+            CreatePrivateDirectory(TempDir);
+            File.WriteAllText(UpdateConf, BuildUpdateConf(DatabaseDir, Path.Combine(_dataDir, "update.log")), new UTF8Encoding(false));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Set(DeepScanState.Failed, "Motor klasörü hazırlanamadı: " + ex.Message);
+            return;
+        }
+
+        var nextUpdate = DateTimeOffset.MinValue;
+        int failures = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (DeepScanEngine.DatabaseFiles(DatabaseDir, DeepScanMode.Light).Count == 0)
+                {
+                    Set(DeepScanState.Downloading, "Derin tarama imzaları indiriliyor...");
+                    var err = await RunUpdaterAsync(ct);
+                    nextUpdate = DateTimeOffset.Now + UpdateInterval;
+                    if (DeepScanEngine.DatabaseFiles(DatabaseDir, DeepScanMode.Light).Count == 0)
+                        throw new InvalidOperationException("İmzalar indirilemedi: " + err);
+                }
+
+                if (_engine is null) { await LoadAsync("ilk yükleme"); failures = 0; }
+
+                if (DateTimeOffset.Now >= nextUpdate)
+                {
+                    nextUpdate = DateTimeOffset.Now + UpdateInterval;
+                    var err = await RunUpdaterAsync(ct);
+                    if (err is not null) _log("Derin tarama imza güncellemesi başarısız: " + err);
+                    else if (DatabaseStamp() != _loadedStamp) await LoadAsync("yeni imzalar");
+                }
+
+                await Task.Delay(TimeSpan.FromMinutes(5), ct);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (Exception ex)
+            {
+                failures++;
+                var wait = TimeSpan.FromSeconds(Math.Min(3600, 30 * Math.Pow(2, Math.Min(failures, 7))));
+                if (_engine is null) Set(DeepScanState.Failed, ex.Message);
+                _log($"Derin tarama motoru hatası: {ex.Message} — {wait.TotalMinutes:0} dk sonra tekrar denenecek.");
+                try { await Task.Delay(wait, ct); } catch (OperationCanceledException) { break; }
+            }
+        }
+    }
+
+    private async Task LoadAsync(string reason)
+    {
+        await _loadLock.WaitAsync();
+        try
+        {
+            bool first = _engine is null;
+            if (first) Set(DeepScanState.Loading, "İmzalar belleğe yükleniyor...");
+            var engine = _engine ?? new DeepScanEngine(_installDir);
+            var stamp = DatabaseStamp();
+            await Task.Run(() => engine.Load(DatabaseDir, _mode, TempDir));
+            _engine = engine;
+            _loadedStamp = stamp;
+            Set(DeepScanState.Ready);
+            _log($"Derin tarama hazır ({reason}): {engine.SignatureCount:N0} imza, veritabanı {engine.DatabaseVersion}, " +
+                 $"{(_mode == DeepScanMode.Light ? "hafif" : "tam")} mod, {engine.LoadTime.TotalSeconds:0.0} sn");
+        }
+        catch
+        {
+            // Yükleme yarıda kaldıysa motor boştur: hazır değil say.
+            if (_engine is { IsLoaded: false }) { _engine.Dispose(); _engine = null; }
+            throw;
+        }
+        finally { _loadLock.Release(); }
+    }
+
+    private DateTime DatabaseStamp() =>
+        DeepScanEngine.DatabaseFiles(DatabaseDir, DeepScanMode.Full).Select(File.GetLastWriteTimeUtc).DefaultIfEmpty().Max();
+
+    internal static string BuildUpdateConf(string dbDir, string logFile) => $"""
+        # DivineGuard tarafından oluşturuldu; her açılışta yeniden yazılır.
+        DatabaseDirectory {dbDir}
+        UpdateLogFile {logFile}
+        LogFileMaxSize 5M
+        LogTime yes
+        DatabaseMirror database.clamav.net
+        ConnectTimeout 30
+        ReceiveTimeout 0
+
+        """;
+
+    /// <summary>Güncelleyiciyi gizli çalıştırır. Başarılıysa null, değilse hata metni.</summary>
+    private async Task<string?> RunUpdaterAsync(CancellationToken ct)
+    {
+        LastUpdateCheck = DateTimeOffset.Now;
+        var psi = new ProcessStartInfo(UpdaterExe!, $"--config-file=\"{UpdateConf}\"")
+        {
+            WorkingDirectory = _installDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Güncelleyici başlatılamadı.");
+        var lines = new List<string>();
+        p.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) lock (lines) lines.Add(e.Data); };
+        p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) lock (lines) lines.Add(e.Data); };
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromMinutes(60));
+        try { await p.WaitForExitAsync(timeout.Token); }
+        catch (OperationCanceledException)
+        {
+            try { p.Kill(true); } catch (InvalidOperationException) { }
+            if (ct.IsCancellationRequested) throw;
+            return "güncelleme 60 dakikada bitmedi";
+        }
+        if (p.ExitCode is 0 or 1) return null; // 0 = güncellendi, 1 = zaten güncel
+        lock (lines)
+        {
+            var last = lines.LastOrDefault(l => l.Contains("ERROR", StringComparison.OrdinalIgnoreCase) || l.Contains("WARNING", StringComparison.OrdinalIgnoreCase))
+                       ?? lines.LastOrDefault();
+            return $"çıkış kodu {p.ExitCode}: {last}";
+        }
+    }
+
+    /// <summary>
+    /// Arşivlerin açıldığı geçici klasör: başka kullanıcıların dosyalarının içeriği buraya çıkabilir, bu yüzden
+    /// servis sistem yetkisiyle çalışıyorsa yalnızca SYSTEM ve Yöneticiler erişebilir.
+    /// </summary>
+    private static void CreatePrivateDirectory(string path)
+    {
+        var dir = Directory.CreateDirectory(path);
+        using var me = WindowsIdentity.GetCurrent();
+        if (!me.IsSystem) return;
+        var sec = new DirectorySecurity();
+        sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+        sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+        dir.SetAccessControl(sec);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _cts?.Cancel();
+        if (_loop is not null)
+        {
+            try { await _loop; } catch (OperationCanceledException) { }
+        }
+        await _loadLock.WaitAsync();
+        try
+        {
+            _ready = false;
+            _engine?.Dispose();
+            _engine = null;
+        }
+        finally { _loadLock.Release(); }
+        Set(DeepScanState.Disabled);
+        _cts?.Dispose();
+    }
+}

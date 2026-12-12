@@ -1,0 +1,170 @@
+﻿# DivineGuard
+
+Windows için açık kaynak antivirüs. C# / .NET 10. Lisans: GPL-2.0-only.
+
+**Ne yapar:**
+- **Gerçek zamanlı koruma:** Yeni ve değişen dosyaları, diske yazılır yazılmaz tarar.
+- **Süreç koruması:** Başlayan her programı tarar, zararlıysa durdurur.
+- **Derin tarama:** Arşivlerin, belgelerin ve paketlenmiş programların içine bakar.
+- **Karantina:** Tehditleri etkisiz hale getirir; istenirse geri yüklenebilir.
+- **Elle tarama:** Hızlı, tam ve özel tarama.
+- Arayüzden, sistem tepsisinden ve komut satırından kullanılır.
+- **Virüs veritabanı kaynakları:** abuse.ch MalwareBazaar ve Cisco Talos (ClamAV).
+
+**İndirme ve kurulum:**
+1. [Releases](../../releases) sayfasından `DivineGuard-<sürüm>-win-x64.zip` dosyasını indirip açın.
+2. Yönetici PowerShell'de `scripts\install-service.ps1` çalıştırın.
+
+Kurulum hangi değişiklikleri yapacağını listeler ve onay ister.
+
+- **Gereksinim:** Windows 10/11 x64 ve [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+- **Kaldırma:** `scripts\uninstall-service.ps1`
+
+## Durum
+
+- **1. adım tamam:** tarama motoru, imza güncelleyici, komut satırı aracı.
+- **2. adım tamam:** gerçek zamanlı koruma, süreç koruması, karantina, izin listesi, Windows Servisi.
+- **3. adım tamam:** arayüz (WPF), sistem tepsisi ve bildirimler, servis-arayüz iletişimi, kurulum betiği.
+- **4. adım (yazıldı, gerçek motorla denendi):** Derin tarama motoru, servisin içinde.
+
+| Parça | Dosya |
+|---|---|
+| Tarayıcı (dosyayı bir kez okur, SHA-256 + ilk 64 KB) | `src/DivineGuard.Core/Scanner.cs` |
+| EICAR test dosyası motoru | `src/DivineGuard.Core/Engines/EicarEngine.cs` |
+| Hash motoru (MalwareBazaar + özel liste) | `src/DivineGuard.Core/Engines/HashEngine.cs` |
+| İmza veritabanı (sıralı ikili dosya, aile adlarıyla) | `src/DivineGuard.Core/Signatures/HashDatabase.cs` |
+| İzin listesi (güvenli dosyalar) | `src/DivineGuard.Core/Signatures/AllowList.cs` |
+| MalwareBazaar güncelleyici (kaldığı yerden devam, istek sınırına uyar) | `src/DivineGuard.Core/Updates/SignatureUpdater.cs` |
+| Gerçek zamanlı dosya izleyici | `src/DivineGuard.Core/Protection/RealTimeMonitor.cs` |
+| Süreç koruması (zararlı programı durdurur) | `src/DivineGuard.Core/Protection/ProcessGuard.cs` |
+| Tehdit işleyici + tespit geçmişi | `src/DivineGuard.Core/Protection/ThreatHandler.cs` |
+| Karantina | `src/DivineGuard.Core/Quarantine/QuarantineStore.cs` |
+| Servis-arayüz iletişimi (adlandırılmış kanal) | `src/DivineGuard.Core/Ipc/`, `src/DivineGuard.Service/PipeServer.cs` |
+| Windows Servisi | `src/DivineGuard.Service/ProtectionService.cs`, `ProtectionEngine.cs` |
+| Derin tarama motoru (libclamav, süreç içinde) | `src/DivineGuard.Core/DeepScan/DeepScanEngine.cs`, `src/DivineGuard.Core/Engines/DeepEngine.cs` |
+| Derin tarama yöneticisi (imza indirme, yükleme, güncelleme) | `src/DivineGuard.Core/DeepScan/DeepScanService.cs` |
+| Servis içi taramalar (arayüz ve komut satırı için) | `src/DivineGuard.Service/ScanJobManager.cs` |
+| Arayüz | `src/DivineGuard.App/` |
+| Komut satırı | `src/DivineGuard.Cli/Program.cs` |
+
+## Kurulum
+
+Yönetici PowerShell'de:
+
+```powershell
+C:\antiv\scripts\install-service.ps1
+```
+
+Kurulum:
+- Servisi, arayüzü ve komut satırı aracını `C:\Program Files\DivineGuard` klasörüne kurar.
+- Koruma servisini otomatik başlayacak şekilde kaydeder; çökerse kendini yeniden başlatır.
+- Arayüzü Windows açılışında sistem tepsisinde başlatır; Başlat menüsüne ve masaüstüne kısayol ekler.
+- `C:\ProgramData\DivineGuard` klasöründe yazma iznini yalnızca SYSTEM'e ve Yöneticilere verir. Böylece kullanıcı hesabında çalışan bir zararlı ayarları değiştirip korumayı kapatamaz. Karantina klasörünü kullanıcılar okuyamaz bile.
+
+Kaldırmak için `scripts\uninstall-service.ps1` (verileri de silmek için `-RemoveData`).
+
+## Arayüz
+
+- **Genel Bakış:** koruma durumu (altın kalkan = korunuyor, turuncu = dikkat, kırmızı = servis yok), dört bilgi kutusu, son tespitler, hızlı tarama ve güncelleme düğmeleri.
+- **Tarama:** hızlı (İndirilenler, Masaüstü, Belgeler, geçici klasörler, açılış programları, çalışan programlar), tam (tüm sabit diskler) ve özel (seçilen klasör) tarama. Bulunan tehditler servise karantinaya aldırılır.
+- **Karantina:** geri yükleme (yönetici izni ister, dosyayı izin listesine ekler) ve kalıcı silme.
+- **Geçmiş:** tüm tespitler ve ne yapıldığı.
+- **Ayarlar:** gerçek zamanlı koruma, süreç koruması, tehdit eylemi, izlenen klasörler, Auth-Key, güncelleme aralığı. Değişiklikler servisi yeniden başlatmadan hemen uygulanır.
+- **Sistem tepsisi:** pencere kapatılınca tepside kalır; tehdit engellenince ve servis durunca Windows bildirimi gösterir.
+
+Güvenlik kuralı: durum, geçmiş, tarama ve güncelleme herkese açık. Korumayı zayıflatan işlemler (ayar değiştirmek, karantinadan geri yüklemek) UAC onaylı yönetici ister. Arayüz bu durumda "Yönetici olarak aç" düğmesi gösterir. Servis, arayüzden gelen "şu dosyayı karantinaya al" isteğinde dosyayı kendisi yeniden tarar; temiz çıkan dosyayı karantinaya almaz.
+
+## Koruma servisi
+
+- `C:\Users`, `C:\ProgramData` ve `C:\Windows\Temp` klasörlerindeki yeni ve değişen dosyaları tarar (Ayarlar'dan değiştirilebilir).
+- Yazılmakta olan dosyayı (örneğin süren bir indirmeyi) yazım bitince tarar.
+- Başlayan her programın dosyasını tarar. Zararlıysa programı alt süreçleriyle birlikte durdurur ve dosyayı karantinaya alır. Sistem yetkisiyle çalışınca WMI ile anında yakalar, değilse süreç listesini 0,75 saniyede bir kontrol eder.
+- İmzaları saatte bir günceller ve yeniden başlamadan yeni imzalara geçer.
+- Tespitleri `logs\detections.jsonl`, durumunu `logs\status.json` dosyasına yazar.
+
+Sınırı: kullanıcı modunda çalıştığı için dosya diske yazıldıktan ve program başladıktan **hemen sonra** müdahale eder; öncesinde araya giremez (bunun için imzalı çekirdek sürücüsü gerekir).
+
+## Derin tarama
+
+DivineGuard tek bir uygulamadır: derin tarama motoru ayrı bir program olarak çalışmaz, koruma servisinin (`DivineGuardService.exe`) içine yüklenen bir kütüphanedir. Ağ portu açılmaz.
+
+- Motor, açık kaynak ClamAV® kütüphanesine (libclamav, GPLv2) dayanır. Kurulum betiği resmi Windows paketini (`clamav-1.5.5.win.x64.zip`, ~215 MB) clamav.net'ten indirir. Paketin SHA-256 özetini, GPG ile doğrulanmış sabit değerle karşılaştırır (yeni sürümlerde `scripts/clamav-talos-signing-key.asc` ile GPG imzasını doğrular). Yalnızca kütüphaneleri, imza güncelleyicisini (`dgupdate.exe`), sertifikaları ve lisans metinlerini `C:\Program Files\DivineGuard\engine` klasörüne kopyalar (~71 MB). Doğrulanamazsa motor kurulmaz, DivineGuard onsuz kurulur. İnternetsiz kurulum: `-EnginePackage <yol>`, motorsuz: `-SkipEngine`.
+- İlk açılışta imzalar indirilir (~110 MB; mod değiştirince yeniden inmesin diye ikisi için de), sonra 4 saatte bir güncellenir. Yeni imzalar gelince motor yeniden yüklenir (birkaç saniye; bellek iki katına çıkmasın diye önce eskisi bırakılır).
+- Bellek: **Hafif** (varsayılan, güncel tehditler, ~340 bin imza) yaklaşık 650 MB; **Tam** (eski zararlılar dahil, ~3,6 milyon imza) yaklaşık 1 GB. Ayarlar'dan mod seçilir veya motor kapatılır.
+- Arayüz ve komut satırı taramaları servise yaptırılır (`scan.start` / `scan.status` / `scan.cancel`). Servis dosyaları **isteyen kullanıcının kimliğiyle** açar: kullanıcı servise okuma izni olmayan bir dosyayı okutamaz. Her kullanıcı yalnızca kendi taramalarını görür. Göreli ve ağ yolları reddedilir.
+- Dosyalar belleğe eşlenerek (memory-mapped) taranır, RAM'e kopyalanmaz. Arşivlerin açıldığı geçici klasör (`engine\tmp`) yalnızca SYSTEM ve Yöneticilere açıktır.
+- Motor hazır değilse (imzalar iniyor, yükleniyor) diğer motorlar çalışmaya devam eder ve tarama sonucu bunu söyler. Hazır olunca çalışan programlar yeniden taranır.
+- Veriler: `C:\ProgramData\DivineGuard\engine\` (`db\`, `tmp\`, `update.conf`, `update.log`). Eski sürümün `clamav` klasörleri kurulumda kaldırılır; indirilmiş imzalar yeni yere taşınır.
+- Geliştirme: `DIVINEGUARD_ENGINE` (motor klasörü), `DIVINEGUARD_DATA` (veri klasörü), `DIVINEGUARD_PIPE` (kanal adı; kurulu servisle çakışmasın diye). Gerçek motor testi: `DIVINEGUARD_TEST_ENGINE` ve `DIVINEGUARD_TEST_ENGINE_DB` verilirse çalışır.
+- Lisans: DivineGuard paylaşılırsa GPLv2 gereği "Hakkında"daki atıf satırı ve `engine\COPYING.txt` / `engine\licenses\` kalmalıdır.
+
+## İmzalar
+
+- **Auth-Key:** ücretsiz, https://auth.abuse.ch/ adresinden alınır. Arayüzde Ayarlar'dan veya `divineguard update --auth-key <ANAHTAR>` ile verilir.
+- **Son 48 saat listesi** saatte bir çekilir ve veritabanına eklenir; veritabanı her gün yeni zararlılarla büyür.
+- **Tam liste** (yaklaşık 220 MB) abuse.ch sunucusunda pratikte inmiyor: sunucu bağlantıyı 30 saniyede kesiyor, kaldığı yerden devam isteklerine de 429 (istek sınırı) dönüyor. Güncelleyici bunu en fazla 24 saatte bir dener; 429 gelirse sunucunun istediği süre boyunca hiç istek göndermez.
+- **Özel imzalar:** `%ProgramData%\DivineGuard\signatures\custom.txt` dosyasına `sha256 TehditAdı` satırları eklenir.
+
+## Komut satırı
+
+```powershell
+divineguard info                                        # imzalar + servis durumu
+divineguard selftest                                    # EICAR öz-sınaması (diske yazmaz)
+divineguard scan <klasör> [--all] [--quarantine]
+divineguard update [--full|--recent] [--auth-key <ANAHTAR>]
+divineguard quarantine list
+divineguard quarantine restore <kimliğin-başı>          # geri yükler ve izin listesine ekler
+divineguard quarantine delete <kimliğin-başı>
+divineguard history                                     # son tespitler
+```
+
+Servis çalışıyorsa `update` güncellemeyi servise yaptırır. Çıkış kodları: 0 = temiz, 1 = tehdit, 2 = hata. Test için veri klasörü `DIVINEGUARD_DATA` ortam değişkeniyle değiştirilebilir.
+
+## Sıradaki adımlar
+
+1. YARA motoru
+2. Web koruması (zararlı alan adlarını engelleme), USB taraması
+3. Tek dosyalık kurulum programı (setup.exe)
+
+## Test
+
+```powershell
+dotnet test
+```
+
+Gerçek zararlı kullanılmaz; EICAR test dizesi bellekte üretilir, "zararlı" örnekler testte işaretlenmiş zararsız dosyalardır.
+Arayüz ekran görüntüleri için: `DivineGuard.exe --render <klasör>`.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **İmzalanan dosyalar:** Yalnızca bu depodaki kaynak koddan GitHub Actions ile derlenen sürümler ([`.github/workflows/release.yml`](.github/workflows/release.yml)). İmzalanan dosyalar DivineGuard'ın kendi programları ve kurulum betikleridir.
+- **İmzalanmayan dosyalar:** Derin tarama motorunun ClamAV kütüphaneleri pakette yer almaz. Kurulum sırasında clamav.net'ten indirilir ve Cisco Talos'un yayımladığı SHA-256/GPG imzasıyla doğrulanır.
+- **Onay:** Her sürüm, imzalanmadan önce bir onaylayıcı tarafından SignPath'te elle onaylanır.
+- **Ekip rolleri:**
+  - Committers and reviewers: [ozgunokan](https://github.com/ozgunokan)
+  - Approvers: [ozgunokan](https://github.com/ozgunokan)
+- Ekibin tüm üyeleri GitHub ve SignPath hesaplarında iki adımlı doğrulama kullanır.
+
+## Privacy policy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+DivineGuard telemetri göndermez, taradığı dosyaları veya bunların içeriğini hiçbir yere yüklemez. Yalnızca virüs veritabanını indirmek için şu adreslere bağlanır:
+
+| Adres | Ne için | Ne gönderilir | Kapatma |
+|---|---|---|---|
+| `mb-api.abuse.ch` | MalwareBazaar hash listesini indirmek | Kullanıcının girdiği abuse.ch Auth-Key (abuse.ch bunu şart koşar) | Ayarlar > kontrol aralığı 0 (otomatik güncelleme kapalı); elle güncelleme yalnızca istenince |
+| `database.clamav.net` | Derin tarama imzalarını indirmek | Standart indirme isteği (sürüm bilgisi) | Ayarlar > Derin tarama kapalı |
+| `www.clamav.net` | Yalnızca kurulumda motor paketini indirmek | Standart indirme isteği | `install-service.ps1 -SkipEngine` |
+
+Bu hizmetlerin kendi gizlilik politikaları:
+- [abuse.ch](https://abuse.ch/privacy-policy/)
+- [Cisco (ClamAV)](https://www.cisco.com/c/en/us/about/legal/privacy-full.html)
+
+## Lisans
+
+DivineGuard [GNU General Public License v2.0](LICENSE) (GPL-2.0-only) ile lisanslanmıştır.
+
+Derin tarama motoru ClamAV® kütüphanesini (libclamav, GPLv2) kullanır; ClamAV, Cisco Systems, Inc.'in tescilli markasıdır. ClamAV'ın ve bağımlılıklarının lisans metinleri kurulumdan sonra `engine\COPYING.txt` ve `engine\licenses\` içindedir.

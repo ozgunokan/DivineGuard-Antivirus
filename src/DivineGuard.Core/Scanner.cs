@@ -1,0 +1,175 @@
+﻿using System.Diagnostics;
+using System.Security.Cryptography;
+using DivineGuard.Core.Engines;
+using DivineGuard.Core.Signatures;
+
+namespace DivineGuard.Core;
+
+public sealed class ScannerOptions
+{
+    /// <summary>Bundan büyük dosyalar atlanır (varsayılan 512 MB).</summary>
+    public long MaxFileSize { get; init; } = 512L * 1024 * 1024;
+    /// <summary>Aynı anda taranacak dosya sayısı.</summary>
+    public int MaxParallelism { get; init; } = Math.Max(1, Environment.ProcessorCount - 1);
+    /// <summary>Taranmayacak klasörler (örneğin karantina klasörü).</summary>
+    public IReadOnlyList<string> ExcludedDirectories { get; init; } = [];
+    /// <summary>Güvenli kabul edilen dosyalar; bunlar hiçbir motor tarafından tehdit sayılmaz.</summary>
+    public AllowList? AllowList { get; init; }
+}
+
+/// <summary>
+/// Dosyaları bir kez okur: okurken SHA-256'yı hesaplar ve ilk baytları saklar,
+/// sonra sonucu sırayla her motora verir. İlk tespit eden motor kazanır.
+/// </summary>
+public sealed class Scanner
+{
+    public const int HeadSize = 64 * 1024;
+
+    private readonly IReadOnlyList<IScanEngine> _engines;
+    private readonly ScannerOptions _options;
+    private readonly string[] _excluded;
+
+    public Scanner(IEnumerable<IScanEngine> engines, ScannerOptions? options = null)
+    {
+        _engines = engines.ToArray();
+        _options = options ?? new ScannerOptions();
+        _excluded = _options.ExcludedDirectories
+            .Select(d => Path.TrimEndingDirectorySeparator(Path.GetFullPath(d)) + Path.DirectorySeparatorChar)
+            .ToArray();
+    }
+
+    public IReadOnlyList<IScanEngine> Engines => _engines;
+
+    public static FileStream OpenForScan(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan);
+
+    /// <summary>
+    /// Dosyayı tarar. <paramref name="open"/> dosyayı açar (varsayılan: bu sürecin yetkisiyle). Servis, başka bir
+    /// kullanıcı adına tararken dosyayı o kullanıcının yetkisiyle açmak için kendi açıcısını verir.
+    /// </summary>
+    public ScanResult ScanFile(string path, Func<string, FileStream>? open = null)
+    {
+        try
+        {
+            using var fs = (open ?? OpenForScan)(path);
+            if (fs.Length > _options.MaxFileSize)
+                return new ScanResult(path, Verdict.Skipped, Message: "Dosya boyut sınırını aşıyor.");
+            return ScanStream(fs, path);
+        }
+        catch (FileNotFoundException)
+        {
+            return new ScanResult(path, Verdict.Error, Message: "Dosya bulunamadı.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new ScanResult(path, Verdict.Error, Message: ex.Message);
+        }
+    }
+
+    /// <summary>Bir akışı tarar. <paramref name="displayPath"/> yalnızca raporlama içindir.</summary>
+    public ScanResult ScanStream(Stream stream, string displayPath)
+    {
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var head = new byte[HeadSize];
+        int headLen = 0;
+        long total = 0;
+        var buf = new byte[1 << 16];
+        int n;
+        while ((n = stream.Read(buf, 0, buf.Length)) > 0)
+        {
+            if (headLen < HeadSize)
+            {
+                int take = Math.Min(n, HeadSize - headLen);
+                Buffer.BlockCopy(buf, 0, head, headLen, take);
+                headLen += take;
+            }
+            sha.AppendData(buf, 0, n);
+            total += n;
+        }
+
+        Span<byte> digest = stackalloc byte[32];
+        sha.GetHashAndReset(digest);
+        var hash = Hash256.FromBytes(digest);
+
+        var target = new ScanTarget
+        {
+            Path = displayPath,
+            Length = total,
+            Sha256 = hash,
+            Head = head.AsMemory(0, headLen),
+            Content = stream.CanSeek ? stream : null,
+        };
+
+        if (_options.AllowList?.Contains(hash) == true)
+            return new ScanResult(displayPath, Verdict.Clean, Sha256: hash.ToString(), Message: "İzin listesinde.");
+
+        foreach (var engine in _engines)
+        {
+            var d = engine.Inspect(target);
+            if (d is not null)
+                return new ScanResult(displayPath, Verdict.Infected, d.ThreatName, d.Engine, hash.ToString());
+        }
+        return new ScanResult(displayPath, Verdict.Clean, Sha256: hash.ToString());
+    }
+
+    /// <summary>Bir klasörü (alt klasörleriyle) veya tek bir dosyayı paralel tarar.</summary>
+    public ScanSummary ScanPath(string path, Action<ScanResult>? onResult = null, CancellationToken ct = default)
+    {
+        var summary = new ScanSummary();
+        var sw = Stopwatch.StartNew();
+
+        if (File.Exists(path))
+        {
+            var r = ScanFile(path);
+            summary.Add(r);
+            onResult?.Invoke(r);
+        }
+        else if (Directory.Exists(path))
+        {
+            var po = new ParallelOptions { MaxDegreeOfParallelism = _options.MaxParallelism, CancellationToken = ct };
+            try
+            {
+                Parallel.ForEach(EnumerateFiles(path), po, file =>
+                {
+                    var r = ScanFile(file);
+                    summary.Add(r);
+                    onResult?.Invoke(r);
+                });
+            }
+            catch (OperationCanceledException) { }
+        }
+        else
+        {
+            var r = new ScanResult(path, Verdict.Error, Message: "Yol bulunamadı.");
+            summary.Add(r);
+            onResult?.Invoke(r);
+        }
+
+        summary.Elapsed = sw.Elapsed;
+        return summary;
+    }
+
+    /// <summary>Klasördeki taranacak dosyalar (hariç tutulan klasörler ve bağlantı noktaları atlanır).</summary>
+    public IEnumerable<string> EnumerateFiles(string root)
+    {
+        var eo = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            // Bağlantı noktalarını (junction/symlink) takip etme: döngüleri ve çift taramayı önler.
+            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Offline,
+        };
+        foreach (var f in Directory.EnumerateFiles(root, "*", eo))
+        {
+            if (IsExcluded(f)) continue;
+            yield return f;
+        }
+    }
+
+    private bool IsExcluded(string file)
+    {
+        foreach (var ex in _excluded)
+            if (file.StartsWith(ex, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+}

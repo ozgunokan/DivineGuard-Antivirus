@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DivineGuard.App/DivineGuard.App.csproj" />
+    <Project Path="src/DivineGuard.Cli/DivineGuard.Cli.csproj" />
+    <Project Path="src/DivineGuard.Core/DivineGuard.Core.csproj" />
+    <Project Path="src/DivineGuard.Service/DivineGuard.Service.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DivineGuard.Tests/DivineGuard.Tests.csproj" />
+  </Folder>
+</Solution>
