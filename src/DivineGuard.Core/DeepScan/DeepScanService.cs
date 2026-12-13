@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -20,19 +20,23 @@ public sealed class DeepScanService : IAsyncDisposable
 
     private readonly string _installDir;
     private readonly string _dataDir;
+    private readonly IReadOnlyList<string> _ruleDirs;
     private readonly Action<string> _log;
     private readonly SemaphoreSlim _loadLock = new(1, 1);
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private DeepScanEngine? _engine;
     private volatile bool _ready;
-    private DateTime _loadedStamp;
+    private string _loadedStamp = "";
     private DeepScanMode _mode;
 
-    public DeepScanService(string installDir, string dataDir, DeepScanMode mode, Action<string> log)
+    /// <param name="ruleDirs">YARA kural klasörleri (hazır kurallar ve kullanıcının kendi kuralları). Yalnızca
+    /// yöneticilerin yazabildiği klasörler olmalı: kural eklemek, istenen dosyayı karantinaya aldırmak demektir.</param>
+    public DeepScanService(string installDir, string dataDir, DeepScanMode mode, Action<string> log, IReadOnlyList<string>? ruleDirs = null)
     {
         _installDir = installDir;
         _dataDir = dataDir;
+        _ruleDirs = ruleDirs ?? [];
         _mode = mode;
         _log = log;
     }
@@ -41,6 +45,8 @@ public sealed class DeepScanService : IAsyncDisposable
     public string? Detail { get; private set; }
     public DeepScanMode Mode => _mode;
     public uint Signatures => _engine?.SignatureCount ?? 0;
+    /// <summary>Yüklü YARA kural dosyası sayısı.</summary>
+    public int RuleFiles => _engine?.RuleFileCount ?? 0;
     public uint DatabaseVersion => _engine?.DatabaseVersion ?? 0;
     public DateTimeOffset? DatabaseTime => _engine?.DatabaseTime;
     public DateTimeOffset? LastUpdateCheck { get; private set; }
@@ -120,8 +126,9 @@ public sealed class DeepScanService : IAsyncDisposable
                     nextUpdate = DateTimeOffset.Now + UpdateInterval;
                     var err = await RunUpdaterAsync(ct);
                     if (err is not null) _log("Derin tarama imza güncellemesi başarısız: " + err);
-                    else if (DatabaseStamp() != _loadedStamp) await LoadAsync("yeni imzalar");
                 }
+                // Yeni imzalar indiyse ya da kural klasörüne dosya eklenip çıkarıldıysa yeniden yükle.
+                if (Stamp() != _loadedStamp) await LoadAsync("imzalar veya kurallar değişti");
 
                 await Task.Delay(TimeSpan.FromMinutes(5), ct);
             }
@@ -145,13 +152,17 @@ public sealed class DeepScanService : IAsyncDisposable
             bool first = _engine is null;
             if (first) Set(DeepScanState.Loading, "İmzalar belleğe yükleniyor...");
             var engine = _engine ?? new DeepScanEngine(_installDir);
-            var stamp = DatabaseStamp();
-            await Task.Run(() => engine.Load(DatabaseDir, _mode, TempDir));
+            var stamp = Stamp();
+            var rules = DeepScanEngine.RuleFiles(_ruleDirs);
+            await Task.Run(() => engine.Load(DatabaseDir, _mode, TempDir, rules));
             _engine = engine;
             _loadedStamp = stamp;
             Set(DeepScanState.Ready);
             _log($"Derin tarama hazır ({reason}): {engine.SignatureCount:N0} imza, veritabanı {engine.DatabaseVersion}, " +
-                 $"{(_mode == DeepScanMode.Light ? "hafif" : "tam")} mod, {engine.LoadTime.TotalSeconds:0.0} sn");
+                 $"{(_mode == DeepScanMode.Light ? "hafif" : "tam")} mod, {engine.RuleFileCount} YARA kural dosyası, {engine.LoadTime.TotalSeconds:0.0} sn");
+            if (engine.SkippedRuleFiles.Count > 0)
+                _log($"{engine.SkippedRuleFiles.Count} YARA kural dosyası yüklenemedi (desteklenmeyen modül veya hata): " +
+                     string.Join("; ", engine.SkippedRuleFiles.Take(10)) + (engine.SkippedRuleFiles.Count > 10 ? " ..." : ""));
         }
         catch
         {
@@ -162,8 +173,10 @@ public sealed class DeepScanService : IAsyncDisposable
         finally { _loadLock.Release(); }
     }
 
-    private DateTime DatabaseStamp() =>
-        DeepScanEngine.DatabaseFiles(DatabaseDir, DeepScanMode.Full).Select(File.GetLastWriteTimeUtc).DefaultIfEmpty().Max();
+    /// <summary>İmza ve kural dosyalarının adı ve değişme zamanı: biri eklenir, silinir ya da değişirse farklı olur.</summary>
+    private string Stamp() => string.Join("|",
+        DeepScanEngine.DatabaseFiles(DatabaseDir, DeepScanMode.Full).Concat(DeepScanEngine.RuleFiles(_ruleDirs))
+            .Select(f => $"{f}:{File.GetLastWriteTimeUtc(f).Ticks}"));
 
     internal static string BuildUpdateConf(string dbDir, string logFile) => $"""
         # DivineGuard tarafından oluşturuldu; her açılışta yeniden yazılır.

@@ -28,6 +28,8 @@ public sealed class DivineGuardPaths
     public string Settings => Path.Combine(Root, "settings.json");
     /// <summary>Derin tarama motorunun imzaları (db), geçici klasörü (tmp) ve güncelleme günlüğü.</summary>
     public string EngineDataDir => Path.Combine(Root, "engine");
+    /// <summary>Kullanıcının kendi YARA kuralları (.yar/.yara). Yalnızca yöneticiler yazabilir.</summary>
+    public string RulesDir => Path.Combine(Root, "rules");
 
     /// <summary>
     /// Derin tarama motorunun kütüphaneleri. Varsayılan: %ProgramFiles%\DivineGuard\engine.
@@ -36,6 +38,9 @@ public sealed class DivineGuardPaths
     public static string EngineInstallDir =>
         Environment.GetEnvironmentVariable("DIVINEGUARD_ENGINE")
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "DivineGuard", "engine");
+
+    /// <summary>Kurulumla gelen hazır YARA kuralları (motor klasörünün içinde).</summary>
+    public static string BundledRulesDir(string engineInstallDir) => Path.Combine(engineInstallDir, "rules");
 
     public void EnsureCreated()
     {

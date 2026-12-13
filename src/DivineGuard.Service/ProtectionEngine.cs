@@ -94,7 +94,8 @@ public sealed class ProtectionEngine : IAsyncDisposable
 
             if (_settings.DeepScanEnabled && _deep is null)
             {
-                _deep = new DeepScanService(_engineInstallDir, _paths.EngineDataDir, _settings.DeepScanMode, m => _log.LogWarning("{Message}", m));
+                _deep = new DeepScanService(_engineInstallDir, _paths.EngineDataDir, _settings.DeepScanMode, m => _log.LogWarning("{Message}", m),
+                    [DivineGuardPaths.BundledRulesDir(_engineInstallDir), _paths.RulesDir]);
                 _deep.StateChanged += OnDeepStateChanged;
                 _deep.Start();
             }
@@ -172,7 +173,8 @@ public sealed class ProtectionEngine : IAsyncDisposable
             !string.IsNullOrEmpty(_settings.EffectiveAuthKey),
             _threats, SafeQuarantineCount(), _settings.ThreatAction,
             (_deep?.State ?? DeepScanState.Disabled).ToString(), _deep?.Detail, _deep?.Signatures ?? 0,
-            _deep?.DatabaseVersion ?? 0, _deep?.DatabaseTime, (_deep?.Mode ?? _settings.DeepScanMode).ToString());
+            _deep?.DatabaseVersion ?? 0, _deep?.DatabaseTime, (_deep?.Mode ?? _settings.DeepScanMode).ToString(),
+            _deep?.RuleFiles ?? 0);
     }
 
     private int SafeQuarantineCount()

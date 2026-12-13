@@ -243,4 +243,51 @@ public sealed class DeepScanUnitTests
 
         Assert.Equal(DeepVerdict.Clean, engine.ScanBytes("temiz bir metin"u8).Verdict);
     }
+
+    [Fact]
+    public void Rule_files_are_found_in_all_folders_recursively()
+    {
+        using var t = new TempEnv();
+        var a = Directory.CreateDirectory(Path.Combine(t.Root, "a", "alt")).FullName;
+        var b = Path.Combine(t.Root, "b");
+        File.WriteAllText(Path.Combine(a, "x.yar"), "");
+        File.WriteAllText(Path.Combine(a, "y.YARA"), "");
+        File.WriteAllText(Path.Combine(a, "not-rule.txt"), "");
+        var found = DeepScanEngine.RuleFiles([Path.Combine(t.Root, "a"), b, Path.Combine(t.Root, "yok")]);
+        Assert.Equal(["x.yar", "y.YARA"], found.Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("YARA.Ransom_Foo.UNOFFICIAL", "YARA.Ransom_Foo")]
+    [InlineData("Win.Trojan.Agent-123", "Win.Trojan.Agent-123")]
+    public void Unofficial_suffix_is_hidden(string raw, string shown) => Assert.Equal(shown, DeepEngine.CleanName(raw));
+
+    /// <summary>Gerçek motorla: YARA kuralı yakalar; motorun desteklemediği kural atlanır, motoru düşürmez.</summary>
+    [Fact]
+    public void Real_engine_loads_yara_rules_and_skips_unsupported_ones()
+    {
+        var lib = Environment.GetEnvironmentVariable("DIVINEGUARD_TEST_ENGINE");
+        var db = Environment.GetEnvironmentVariable("DIVINEGUARD_TEST_ENGINE_DB");
+        if (lib is null || db is null) return;
+
+        using var t = new TempEnv();
+        var rules = Directory.CreateDirectory(Path.Combine(t.Root, "rules")).FullName;
+        File.WriteAllText(Path.Combine(rules, "good.yara"),
+            "rule DivineGuard_Test_Probe { strings: $a = \"DG-YARA-TEST-4471\" condition: $a }");
+        File.WriteAllText(Path.Combine(rules, "needs_pe.yara"),
+            "import \"pe\"\nrule Needs_Pe { condition: pe.number_of_sections > 1 }");
+        File.WriteAllText(Path.Combine(rules, "broken.yar"), "rule {{{ bu kural değil");
+
+        using var engine = new DeepScanEngine(lib);
+        engine.Load(db, DeepScanMode.Light, Path.Combine(Path.GetTempPath(), "dg-deep-test-tmp"), DeepScanEngine.RuleFiles([rules]));
+
+        Assert.Equal(1, engine.RuleFileCount);
+        Assert.Equal(2, engine.SkippedRuleFiles.Count);
+        var hit = new DeepEngine(() => engine).Inspect(Target("xx DG-YARA-TEST-4471 xx"u8.ToArray()));
+        Assert.Equal("YARA.DivineGuard_Test_Probe", hit?.ThreatName);
+        Assert.Equal(DeepVerdict.Clean, engine.ScanBytes("temiz bir metin"u8).Verdict);
+    }
+
+    private static ScanTarget Target(byte[] data) =>
+        new() { Path = "x", Length = data.Length, Sha256 = TempEnv.Sha(data), Head = data, Content = new MemoryStream(data) };
 }

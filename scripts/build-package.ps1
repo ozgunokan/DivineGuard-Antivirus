@@ -32,6 +32,7 @@ foreach ($f in 'install-service.ps1', 'uninstall-service.ps1', 'clamav-talos-sig
     Copy-Item "$root\scripts\$f" "$OutDir\scripts\$f"
 }
 Copy-Item "$root\LICENSE", "$root\README.md" $OutDir
+Copy-Item -Recurse "$root\rules" "$OutDir\rules"
 
 # Paketteki kendi dosyalarımızın ürün adı ve sürümü tutarlı mı? (SignPath bunu şart koşar.)
 $ours = Get-ChildItem $OutDir -Recurse -Include 'DivineGuard*.exe', 'DivineGuard*.dll', 'divineguard.exe'

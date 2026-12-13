@@ -8,6 +8,7 @@ DivineGuard is a free, open-source antivirus for Windows 10/11 (x64), written in
 - **Real-time protection:** New and modified files are scanned as soon as they are written to disk.
 - **Process protection:** Every program that starts is scanned and stopped if malicious.
 - **Deep scanning:** A libclamav-based engine runs inside the DivineGuard service and looks inside archives, documents and packed executables.
+- **YARA rules:** The same engine also runs YARA rules. It ships with the [ReversingLabs](https://github.com/reversinglabs/reversinglabs-yara-rules) rule set (MIT), and you can add your own rules.
 - **Quarantine:** Detected threats are quarantined and can be restored.
 - **On-demand scans:** Quick, full and custom scans.
 - **Interfaces:** Desktop app, system tray, and command line (`divineguard`).
@@ -35,6 +36,7 @@ Windows için açık kaynak antivirüs. C# / .NET 10. Lisans: GPL-2.0-only.
 - **Gerçek zamanlı koruma:** Yeni ve değişen dosyaları, diske yazılır yazılmaz tarar.
 - **Süreç koruması:** Başlayan her programı tarar, zararlıysa durdurur.
 - **Derin tarama:** Arşivlerin, belgelerin ve paketlenmiş programların içine bakar.
+- **YARA kuralları:** Zararlı ailelerini, dosyanın hash'i değişse bile yakalar. Hazır kurallarla gelir; kendi kurallarını da ekleyebilirsin.
 - **Karantina:** Tehditleri etkisiz hale getirir; istenirse geri yüklenebilir.
 - **Elle tarama:** Hızlı, tam ve özel tarama.
 - Arayüzden, sistem tepsisinden ve komut satırından kullanılır.
@@ -127,6 +129,16 @@ DivineGuard tek bir uygulamadır: derin tarama motoru ayrı bir program olarak �
 - Geliştirme: `DIVINEGUARD_ENGINE` (motor klasörü), `DIVINEGUARD_DATA` (veri klasörü), `DIVINEGUARD_PIPE` (kanal adı; kurulu servisle çakışmasın diye). Gerçek motor testi: `DIVINEGUARD_TEST_ENGINE` ve `DIVINEGUARD_TEST_ENGINE_DB` verilirse çalışır.
 - Lisans: DivineGuard paylaşılırsa GPLv2 gereği "Hakkında"daki atıf satırı ve `engine\COPYING.txt` / `engine\licenses\` kalmalıdır.
 
+## YARA kuralları
+
+YARA kurallarını ayrı bir motor değil, derin tarama motoru (libclamav) çalıştırır. Bu yüzden ek bir program ya da bellek yükü getirmez: hazır kurallar yaklaşık 50 MB ekler.
+
+- **Hazır kurallar:** [ReversingLabs YARA kuralları](https://github.com/reversinglabs/reversinglabs-yara-rules) (MIT lisansı), `rules/reversinglabs/` klasöründe. Fidye yazılımı, arka kapı, şifre çalan ve virüs ailelerini kapsar. Kurulumda `C:\Program Files\DivineGuard\engine\rules` klasörüne kopyalanır.
+- **Kendi kuralların:** `.yar` veya `.yara` dosyalarını `C:\ProgramData\DivineGuard\rules` klasörüne koy. Servis en geç 5 dakika içinde yükler. Bu klasöre yalnızca yöneticiler yazabilir; böylece bir zararlı kural ekleyip istediği dosyayı karantinaya aldıramaz.
+- **Desteklenmeyen kurallar:** libclamav YARA'nın modüllerini (`import "pe"`, `math` gibi) desteklemez. Bu tür ya da hatalı kural dosyaları tek tek denenip atlanır; motor düşmez, nedeni olay günlüğüne yazılır.
+- **Tespit adı:** YARA tespitleri `YARA.<kural adı>` olarak görünür. Böylece bir yanlış alarmın hangi kuraldan geldiği hemen anlaşılır.
+- **Dikkat:** Çok genel yazılmış bir kural zararsız dosyaları da yakalar ve karantinaya aldırabilir. Yeni bir kuralı önce bir klasörde `divineguard scan` ile dene.
+
 ## İmzalar
 
 - **Auth-Key:** ücretsiz, https://auth.abuse.ch/ adresinden alınır. Arayüzde Ayarlar'dan veya `divineguard update --auth-key <ANAHTAR>` ile verilir.
@@ -195,5 +207,7 @@ Bu hizmetlerin kendi gizlilik politikaları:
 ## Lisans
 
 DivineGuard [GNU General Public License v2.0](LICENSE) (GPL-2.0-only) ile lisanslanmıştır.
+
+Hazır YARA kuralları ReversingLabs'e aittir ve MIT lisanslıdır (`rules/reversinglabs/LICENSE`).
 
 Derin tarama motoru ClamAV® kütüphanesini (libclamav, GPLv2) kullanır; ClamAV, Cisco Systems, Inc.'in tescilli markasıdır. ClamAV'ın ve bağımlılıklarının lisans metinleri kurulumdan sonra `engine\COPYING.txt` ve `engine\licenses\` içindedir.

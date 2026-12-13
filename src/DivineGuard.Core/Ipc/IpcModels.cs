@@ -90,14 +90,15 @@ public sealed record ServiceStatus(
     long DeepSignatures = 0,
     uint DeepDbVersion = 0,
     DateTimeOffset? DeepDbTime = null,
-    string DeepMode = "Light")
+    string DeepMode = "Light",
+    int DeepRuleFiles = 0)
 {
     public bool DeepReady => DeepState == "Ready";
 
     /// <summary>Kullanıcıya gösterilecek kısa derin tarama durumu.</summary>
     public string DeepText => DeepState switch
     {
-        "Ready" => $"hazır · {DeepSignatures / 1000.0:N0} bin imza",
+        "Ready" => $"hazır · {DeepSignatures / 1000.0:N0} bin imza" + (DeepRuleFiles > 0 ? $" · {DeepRuleFiles} YARA kural seti" : ""),
         "Downloading" => "imzalar indiriliyor",
         "Loading" => "yükleniyor",
         "NotInstalled" => "kurulu değil",

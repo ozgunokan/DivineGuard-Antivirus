@@ -1,4 +1,4 @@
-using DivineGuard.Core.DeepScan;
+﻿using DivineGuard.Core.DeepScan;
 
 namespace DivineGuard.Core.Engines;
 
@@ -14,6 +14,10 @@ public sealed class DeepEngine(Func<DeepScanEngine?> engine) : IScanEngine
     public long Errors => Interlocked.Read(ref _errors);
     public string? LastError { get; private set; }
 
+    /// <summary>Motor, resmî olmayan imzaların (YARA kuralları) adına ".UNOFFICIAL" ekler; kullanıcıya gösterilmez.</summary>
+    internal static string CleanName(string name) =>
+        name.EndsWith(".UNOFFICIAL", StringComparison.Ordinal) ? name[..^".UNOFFICIAL".Length] : name;
+
     public Detection? Inspect(ScanTarget target)
     {
         if (target.Content is not { CanSeek: true } content || engine() is not { } e) return null;
@@ -21,7 +25,7 @@ public sealed class DeepEngine(Func<DeepScanEngine?> engine) : IScanEngine
         switch (r.Verdict)
         {
             case DeepVerdict.Infected:
-                return new Detection(r.ThreatName!, Name);
+                return new Detection(CleanName(r.ThreatName!), Name);
             case DeepVerdict.Error:
                 Interlocked.Increment(ref _errors);
                 LastError = r.Error;

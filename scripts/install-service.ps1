@@ -34,6 +34,7 @@ DivineGuard kurulumu bu bilgisayarda şu değişiklikleri yapacak:
   - $data klasörünü oluşturur; yazma iznini yalnızca SYSTEM ve Yöneticilere verir.
   - Arayüzü Windows açılışında sistem tepsisinde başlatır (HKLM ...\Run) ve Başlat menüsü/masaüstü kısayolu ekler.
   - Derin tarama motorunu (ClamAV kütüphanesi, ~215 MB) clamav.net'ten indirir ve imzasını doğrular (-SkipEngine ile atlanır).
+  - Hazır YARA kurallarını $InstallDir\engine\rules klasörüne kopyalar; kendi kurallarınız için $data\rules klasörünü açar.
 Ağ bağlantıları: yalnızca virüs veritabanı indirmek için abuse.ch (MalwareBazaar) ve database.clamav.net.
 Kaldırmak için: scripts\uninstall-service.ps1
 "@
@@ -197,6 +198,27 @@ if ((Test-Path "$data\clamav\db") -and -not (Test-Path "$data\engine\db")) {
     Move-Item "$data\clamav\db" "$data\engine\db"
 }
 if (Test-Path "$data\clamav") { Remove-Item -Recurse -Force "$data\clamav" }
+
+# --- YARA kuralları -----------------------------------------------------------------------
+# Hazır kurallar her kurulumda baştan kopyalanır (pakette çıkarılan kural kalmasın). Kullanıcının kendi
+# kuralları ($data\rules) hiç değiştirilmez.
+if (Test-Path "$root\rules") {
+    $rulesDest = "$InstallDir\engine\rules"
+    if (Test-Path $rulesDest) { Remove-Item -Recurse -Force $rulesDest }
+    New-Item -ItemType Directory -Force $rulesDest | Out-Null
+    Copy-Item "$root\rules\*" $rulesDest -Recurse -Force
+    $n = (Get-ChildItem $rulesDest -Recurse -Include *.yar, *.yara).Count
+    Write-Host "YARA kuralları kopyalandı: $n dosya"
+}
+if (-not (Test-Path "$data\rules")) {
+    New-Item -ItemType Directory -Force "$data\rules" | Out-Null
+    Set-Content "$data\rules\BENIOKU.txt" -Encoding utf8 -Value @"
+Kendi YARA kurallarınızı (.yar veya .yara) bu klasöre koyun. DivineGuard en geç 5 dakika içinde yükler.
+Bu klasöre yalnızca yöneticiler yazabilir. Desteklenmeyen (ör. 'import "pe"' kullanan) ya da hatalı
+kural dosyaları atlanır; nedeni olay günlüğüne yazılır. Yakalanan dosyalar "YARA.<kural adı>" olarak görünür.
+Dikkat: Çok genel bir kural, zararsız dosyaları da karantinaya aldırabilir.
+"@
+}
 
 # --- Veri klasörü izinleri ---------------------------------------------------------------
 # Yazma izni yalnızca SYSTEM ve Yöneticilerde; kullanıcılar okuyabilir (imzalar, geçmiş, durum).
