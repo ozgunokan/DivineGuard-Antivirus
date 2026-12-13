@@ -12,6 +12,7 @@ public static class IpcCommands
     public const string QuarantineRestore = "quarantine.restore"; // yönetici
     public const string QuarantineDelete = "quarantine.delete";
     public const string HandleThreat = "threat.handle";
+    public const string AllowAdd = "allow.add";                   // yönetici: dosyayı izin listesine ekler (yanlış alarm)
     public const string UpdateNow = "update.now";
     public const string SettingsGet = "settings.get";
     public const string SettingsSet = "settings.set";             // yönetici

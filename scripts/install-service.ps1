@@ -157,16 +157,32 @@ if (Get-Service $name -ErrorAction SilentlyContinue) {
     Write-Host "Mevcut servis durduruluyor..."
     Stop-Service $name -Force -ErrorAction SilentlyContinue
 }
-Get-Process DivineGuard -ErrorAction SilentlyContinue | Stop-Process -Force
-# Servisin başlattığı yardımcılar (güncelleyici; eski sürümlerden kalan clamd) çalışıyorsa kapat.
-Get-Process clamd, freshclam, dgupdate -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir\*" } | Stop-Process -Force
+# Arayüz (her oturumda) ve servisin başlattığı yardımcılar (güncelleyici; eski sürümlerden kalan clamd) kapatılır.
+# Stop-Process beklemez: dosyalar ancak süreç gerçekten kapanınca silinebilir, bu yüzden kapanmaları beklenir.
+$running = @(Get-Process DivineGuard, DivineGuardService -ErrorAction SilentlyContinue) +
+           @(Get-Process clamd, freshclam, dgupdate -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir\*" })
+if ($running) {
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    $running | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
+}
 
 function Remove-OldProgramFiles {
     # Eski program dosyalarını siler: dotnet publish var olan klasöre yalnızca "daha yeni" dosyaları kopyalar; eski sürümden kalan bir kitaplık
     # (ör. farklı sürümlü bir .NET paketi) yerinde kalıp servisi çökertebilir.
     # (engine\ klasörüne ve verilere dokunulmaz.)
-    foreach ($sub in 'service', 'app') { if (Test-Path "$InstallDir\$sub") { Remove-Item -Recurse -Force "$InstallDir\$sub" } }
-    if (Test-Path $InstallDir) { Get-ChildItem $InstallDir -File | Remove-Item -Force }
+    # Kapanan bir sürecin dosyası birkaç saniye kilitli kalabilir: 10 kez dene.
+    for ($i = 1; ; $i++) {
+        try {
+            foreach ($sub in 'service', 'app') { if (Test-Path "$InstallDir\$sub") { Remove-Item -Recurse -Force "$InstallDir\$sub" } }
+            if (Test-Path $InstallDir) { Get-ChildItem $InstallDir -File | Remove-Item -Force }
+            return
+        }
+        catch {
+            if ($i -ge 10) { throw "Eski program dosyaları silinemedi (bir DivineGuard penceresi açık olabilir): $($_.Exception.Message)" }
+            Get-Process DivineGuard -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep 1
+        }
+    }
 }
 
 if ($prebuilt) {

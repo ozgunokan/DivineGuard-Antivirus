@@ -56,6 +56,11 @@ public sealed class ProtectionEngine : IAsyncDisposable
         Quarantine = new QuarantineStore(paths);
         Handler.Detected += ev =>
         {
+            if (ev.IsSuspicious)
+            {
+                _log.LogWarning("ŞÜPHELİ (dokunulmadı): {Threat} — {Path} ({Source})", ev.ThreatName, ev.Path, ev.Source);
+                return;
+            }
             Interlocked.Increment(ref _threats);
             _log.LogWarning("TEHDİT: {Threat} — {Path} — {Action} ({Source})", ev.ThreatName, ev.Path, ev.Action, ev.Source);
         };
@@ -176,6 +181,12 @@ public sealed class ProtectionEngine : IAsyncDisposable
                 }
                 var r = Holder.Current.ScanFile(path); // temizse Scanned olayı onaylar
                 if (r.IsThreat) { await Handler.HandleAsync(r, "App Control", CancellationToken.None); return; }
+                if (r.IsSuspicious)
+                {
+                    // Onaylanmaz: engelleme modunda kullanıcı izin verene kadar (divineguard allow) çalışamaz.
+                    Handler.ReportSuspicious(r, enforced ? "App Control (engellendi)" : "App Control");
+                    return;
+                }
                 if (r.Verdict == Verdict.Clean && _appControl is { } ac)
                 {
                     await ac.DeployNowAsync();
@@ -360,14 +371,37 @@ public sealed class ProtectionEngine : IAsyncDisposable
 
                 case IpcCommands.HandleThreat:
                 {
-                    // Servis dosyayı kendisi yeniden tarar ve yalnızca gerçekten tehditse karantinaya alır.
+                    // Servis dosyayı kendisi yeniden tarar ve yalnızca tehdit veya şüpheliyse karantinaya alır
+                    // (şüpheli dosyayı karantinaya almak kullanıcının kararıdır).
                     // Böylece herhangi bir kullanıcı servise rastgele dosya sildiremez.
                     var path = req.Arg("path");
                     if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path))
                         return IpcResponse.Fail("Dosya bulunamadı.");
                     var result = Holder.Current.ScanFile(path);
-                    if (!result.IsThreat) return IpcResponse.Fail("Dosya yeniden tarandı ve temiz çıktı.");
+                    if (!result.IsThreat && !result.IsSuspicious) return IpcResponse.Fail("Dosya yeniden tarandı ve temiz çıktı.");
                     return IpcResponse.Success(await Handler.HandleAsync(result, req.Arg("source") ?? "Elle tarama", ct));
+                }
+
+                case IpcCommands.AllowAdd:
+                {
+                    // Yanlış alarm veren bir dosyayı güvenli say: hiçbir motor onu tehdit saymaz. Korumayı zayıflatır: yalnızca yönetici.
+                    if (!isAdmin) return IpcResponse.NeedsAdmin();
+                    var path = req.Arg("path");
+                    if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path))
+                        return IpcResponse.Fail("Dosya bulunamadı.");
+                    // Yalnızca özet hesaplanır (büyük dosyada bile hızlı); tam tarama arka planda yapılır, böylece
+                    // istemci beklerken zaman aşımı olmaz. Temiz çıkan tarama App Control onayını da yapar.
+                    Hash256 h;
+                    using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan))
+                        h = Hash256.FromBytes(System.Security.Cryptography.SHA256.HashData(fs));
+                    new AllowList(_paths.AllowList).Add(h, $"elle izin verildi ({Path.GetFileName(path)})");
+                    _log.LogWarning("İzin listesine eklendi: {Path}", path);
+                    _ = Task.Run(() =>
+                    {
+                        try { Holder.Current.ScanFile(path); }
+                        catch (Exception ex) { _log.LogError(ex, "İzin verilen dosya yeniden taranamadı: {Path}", path); }
+                    }, CancellationToken.None);
+                    return IpcResponse.Success(h.ToString());
                 }
 
                 case IpcCommands.UpdateNow:

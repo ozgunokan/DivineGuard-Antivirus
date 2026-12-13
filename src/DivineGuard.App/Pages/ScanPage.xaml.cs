@@ -151,7 +151,7 @@ public partial class ScanPage : UserControl, IPage
                         _current = r.Path;
                         if (r.Verdict == Verdict.Error) Interlocked.Increment(ref _errors);
                         else if (r.Verdict != Verdict.Skipped) Interlocked.Increment(ref _scanned);
-                        if (r.IsThreat) _threats.Enqueue(r);
+                        if (r.IsThreat || r.IsSuspicious) _threats.Enqueue(r);
                     }, ct);
                 }
             }, ct);
@@ -172,7 +172,7 @@ public partial class ScanPage : UserControl, IPage
         RunPanel.Visibility = Visibility.Collapsed;
         ResultPanel.Visibility = Visibility.Visible;
 
-        _rows = [.. _threats.Select(r => new ThreatRow { ThreatName = r.ThreatName!, Path = r.Path, Result = r })];
+        _rows = [.. _threats.Select(r => new ThreatRow { ThreatName = r.DisplayName!, Path = r.Path, Result = r })];
         ThreatList.ItemsSource = null;
         ThreatList.ItemsSource = _rows;
 

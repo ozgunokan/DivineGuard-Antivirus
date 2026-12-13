@@ -79,6 +79,11 @@ public sealed class TrayIcon : IDisposable
     private void OnDetection(DetectionEvent e)
     {
         var file = Path.GetFileName(e.Path);
+        if (e.IsSuspicious)
+        {
+            Notify("Şüpheli dosya", $"{e.ThreatName}\n{file} — dokunulmadı. Tanımıyorsanız Tarama/Geçmiş ekranından karantinaya alın.");
+            return;
+        }
         var body = e.QuarantineId is not null
             ? $"{e.ThreatName}\n{file} karantinaya alındı."
             : $"{e.ThreatName}\n{file} — {e.Action}";

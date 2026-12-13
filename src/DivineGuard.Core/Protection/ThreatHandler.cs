@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using DivineGuard.Core.Quarantine;
 
 namespace DivineGuard.Core;
@@ -20,7 +20,11 @@ public sealed record DetectionEvent(
     string Source,
     string Action,
     string? QuarantineId = null,
-    string? Error = null);
+    string? Error = null)
+{
+    public const string SuspiciousAction = "Şüpheli, dokunulmadı";
+    public bool IsSuspicious => Action == SuspiciousAction;
+}
 
 /// <summary>
 /// Tespit edilen tehdidi ayarlara göre işler (karantina veya sadece bildirim),
@@ -76,6 +80,17 @@ public sealed class ThreatHandler
                 : new DetectionEvent(DateTimeOffset.Now, result.Path, result.ThreatName!, result.Engine!, source, "Karantinaya alınamadı", Error: error);
         }
 
+        Append(ev);
+        Detected?.Invoke(ev);
+        return ev;
+    }
+
+    /// <summary>
+    /// Şüpheli bir dosyayı yalnızca kaydeder ve bildirir: karantinaya alınmaz, ayar ne olursa olsun dosyaya dokunulmaz.
+    /// </summary>
+    public DetectionEvent ReportSuspicious(ScanResult result, string source)
+    {
+        var ev = new DetectionEvent(DateTimeOffset.Now, result.Path, result.ThreatName!, result.Engine!, source, DetectionEvent.SuspiciousAction);
         Append(ev);
         Detected?.Invoke(ev);
         return ev;

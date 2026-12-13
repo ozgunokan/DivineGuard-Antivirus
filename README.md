@@ -129,6 +129,10 @@ DivineGuard tek bir uygulamadır: derin tarama motoru ayrı bir program olarak �
 - Motor hazır değilse (imzalar iniyor, yükleniyor) diğer motorlar çalışmaya devam eder ve tarama sonucu bunu söyler. Hazır olunca çalışan programlar yeniden taranır.
 - Veriler: `C:\ProgramData\DivineGuard\engine\` (`db\`, `tmp\`, `update.conf`, `update.log`). Eski sürümün `clamav` klasörleri kurulumda kaldırılır; indirilmiş imzalar yeni yere taşınır.
 - Geliştirme: `DIVINEGUARD_ENGINE` (motor klasörü), `DIVINEGUARD_DATA` (veri klasörü), `DIVINEGUARD_PIPE` (kanal adı; kurulu servisle çakışmasın diye). Gerçek motor testi: `DIVINEGUARD_TEST_ENGINE` ve `DIVINEGUARD_TEST_ENGINE_DB` verilirse çalışır.
+- **Sezgisel tespitler:** ClamAV'ın kaba "genel" imzaları (`Win.Packed.*`, `*Generic*`, `Heuristics.*`) Chromium/Electron tabanlı meşru programlarda (Discord, Steam, NVIDIA app…) sık yanlış alarm verir; ticari antivirüsler bunu bulut itibar veritabanıyla çözer, ClamAV'da bu yoktur. Bu yüzden DivineGuard bu tespitleri kesin saymaz:
+  - Dosya **geçerli imzalıysa** (Windows imzayı ve sertifika iptalini doğrular) temiz sayılır; sonuçta yayıncı ve yok sayılan tespit yazılır.
+  - İmzasızsa **şüpheli** sayılır: karantinaya alınmaz, program durdurulmaz; geçmişe yazılır ve bildirim gösterilir. App Control'e onaylanmaz, yani engelleme modunda sen izin verene kadar çalışamaz. Güveniyorsan `divineguard allow <dosya>` (yönetici), tanımıyorsan tarama ekranından karantinaya al.
+  - Kesin imza eşleşmeleri (MalwareBazaar, ClamAV'ın aile imzaları) ve YARA tespitleri her zaman tehdittir, imzalı dosyada da.
 - Lisans: DivineGuard paylaşılırsa GPLv2 gereği "Hakkında"daki atıf satırı ve `engine\COPYING.txt` / `engine\licenses\` kalmalıdır.
 
 ## YARA kuralları
@@ -177,11 +181,12 @@ divineguard quarantine list
 divineguard quarantine restore <kimliğin-başı>          # geri yükler ve izin listesine ekler
 divineguard quarantine delete <kimliğin-başı>
 divineguard history                                     # son tespitler
+divineguard allow <dosya...>                            # yanlış alarmı izin listesine ekler (yönetici)
 divineguard appcontrol status                           # App Control ve Defender durumu
 divineguard appcontrol inventory [klasör...]            # kurulu programları tarayıp onaylar
 ```
 
-Servis çalışıyorsa `update` güncellemeyi servise yaptırır. Çıkış kodları: 0 = temiz, 1 = tehdit, 2 = hata. Test için veri klasörü `DIVINEGUARD_DATA` ortam değişkeniyle değiştirilebilir.
+Servis çalışıyorsa `update` güncellemeyi servise yaptırır. Çıkış kodları: 0 = temiz, 1 = tehdit, 2 = hata, 3 = yalnızca şüpheli (`appcontrol inventory`). Test için veri klasörü `DIVINEGUARD_DATA` ortam değişkeniyle değiştirilebilir.
 
 ## Sıradaki adımlar
 

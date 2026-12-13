@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Management;
@@ -141,6 +141,12 @@ public sealed partial class ProcessGuard : IDisposable
         if (_cleanCache.TryGetValue(exe, out var prev) && prev == stamp) return null;
 
         var result = _scanner.Current.ScanFile(exe);
+        if (result.IsSuspicious)
+        {
+            // Şüpheli: süreç durdurulmaz, bir kez bildirilir.
+            _cleanCache[exe] = stamp;
+            return _handler.ReportSuspicious(result, $"Süreç koruması (PID {pid}, durdurulmadı)");
+        }
         if (!result.IsThreat)
         {
             if (result.Verdict is Verdict.Clean) _cleanCache[exe] = stamp;

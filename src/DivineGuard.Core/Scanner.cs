@@ -15,6 +15,12 @@ public sealed class ScannerOptions
     public IReadOnlyList<string> ExcludedDirectories { get; init; } = [];
     /// <summary>Güvenli kabul edilen dosyalar; bunlar hiçbir motor tarafından tehdit sayılmaz.</summary>
     public AllowList? AllowList { get; init; }
+    /// <summary>
+    /// Derin tarama motorunun kaba sezgisel tespitleri (<see cref="Scanner.IsHeuristicName"/>) kesin sayılmaz:
+    /// dosya geçerli imzalıysa (Authenticode) temiz, değilse <see cref="Verdict.Suspicious"/> olur.
+    /// Kesin imza ve YARA tespitleri her durumda tehdittir. false: sezgisel tespitler de tehdit sayılır.
+    /// </summary>
+    public bool SoftHeuristics { get; init; } = true;
 }
 
 /// <summary>
@@ -68,7 +74,8 @@ public sealed class Scanner
             using var fs = (open ?? OpenForScan)(path);
             if (fs.Length > _options.MaxFileSize)
                 return new ScanResult(path, Verdict.Skipped, Message: "Dosya boyut sınırını aşıyor.");
-            return ScanStream(fs, path);
+            var r = ScanStream(fs, path);
+            return r.IsThreat && _options.SoftHeuristics ? SoftenHeuristic(r, path) : r;
         }
         catch (FileNotFoundException)
         {
@@ -78,6 +85,27 @@ public sealed class Scanner
         {
             return new ScanResult(path, Verdict.Error, Message: ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Kaba sezgisel tespit mi: derin tarama motorunun "paketlenmiş program" veya "genel" imzaları. Bunlar Chromium/Electron
+    /// tabanlı meşru uygulamalarda (Discord, Steam, NVIDIA app...) sık yanlış alarm verir. YARA kuralları hariç.
+    /// </summary>
+    public static bool IsHeuristicName(string? name) =>
+        name is not null && !name.StartsWith("YARA.", StringComparison.Ordinal)
+        && (name.StartsWith("Heuristics.", StringComparison.Ordinal) || name.Contains(".Packed.", StringComparison.Ordinal)
+            || name.Contains("Generic", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Sezgisel bir tespit: dosya Windows'un geçerli saydığı imzalıysa temiz, değilse şüpheli sayılır (nedeni sonuçta yazılır).
+    /// </summary>
+    private static ScanResult SoftenHeuristic(ScanResult r, string path)
+    {
+        if (r.Engine != DivineGuard.Core.Engines.DeepEngine.EngineName || !IsHeuristicName(r.ThreatName)) return r;
+        var sig = Signatures.SignatureVerifier.Verify(path);
+        return sig.Trusted
+            ? r with { Verdict = Verdict.Clean, ThreatName = null, Engine = null, Message = $"İmzalı ({sig.Publisher ?? "yayıncı okunamadı"}, {sig.Detail}); sezgisel tespit yok sayıldı: {r.ThreatName}" }
+            : r with { Verdict = Verdict.Suspicious, Message = $"Yalnızca sezgisel tespit, dosya {sig.Detail}: dokunulmadı. Güveniyorsanız: divineguard allow" };
     }
 
     /// <summary>Bir akışı tarar. <paramref name="displayPath"/> yalnızca raporlama içindir.</summary>

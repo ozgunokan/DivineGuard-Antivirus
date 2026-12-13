@@ -10,7 +10,8 @@ public sealed class DeepEngine(Func<DeepScanEngine?> engine) : IScanEngine
 {
     private long _errors;
 
-    public string Name => "Derin Tarama";
+    public const string EngineName = "Derin Tarama";
+    public string Name => EngineName;
     public long Errors => Interlocked.Read(ref _errors);
     public string? LastError { get; private set; }
 

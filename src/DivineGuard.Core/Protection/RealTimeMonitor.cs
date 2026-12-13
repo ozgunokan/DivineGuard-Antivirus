@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 
 namespace DivineGuard.Core;
 
@@ -142,6 +142,12 @@ public sealed class RealTimeMonitor : IDisposable
         if (result.Verdict is Verdict.Clean or Verdict.Skipped)
         {
             _scannedCache[path] = stamp;
+            return;
+        }
+        if (result.IsSuspicious)
+        {
+            _scannedCache[path] = stamp; // aynı sürüm bir kez bildirilir
+            _handler.ReportSuspicious(result, "Gerçek zamanlı koruma");
             return;
         }
         if (result.IsThreat)

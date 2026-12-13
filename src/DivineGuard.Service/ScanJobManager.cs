@@ -126,7 +126,7 @@ internal sealed class ScanJob(string id, string? ownerSid, WindowsIdentity? who)
                     var r = scanner.ScanFile(f, path => AsClient(() => Scanner.OpenForScan(path)));
                     switch (r.Verdict)
                     {
-                        case Verdict.Infected: Interlocked.Increment(ref _scanned); _threats.Enqueue(r); break;
+                        case Verdict.Infected or Verdict.Suspicious: Interlocked.Increment(ref _scanned); _threats.Enqueue(r); break;
                         case Verdict.Clean: Interlocked.Increment(ref _scanned); break;
                         case Verdict.Skipped: Interlocked.Increment(ref _skipped); break;
                         default: Interlocked.Increment(ref _errors); break;

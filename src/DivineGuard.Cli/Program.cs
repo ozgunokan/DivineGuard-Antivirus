@@ -22,6 +22,7 @@ try
         "quarantine" => await Quarantine(args.Skip(1).ToArray()),
         "history" => History(),
         "appcontrol" => await AppControl(args.Skip(1).ToArray()),
+        "allow" => await Allow(args.Skip(1).ToArray()),
         _ => Help(),
     };
 }
@@ -68,6 +69,7 @@ int Help()
                                                     Dosyayı geri yükler (kimliğin başı yeterli).
           divineguard quarantine delete <id>        Karantinadaki dosyayı kalıcı olarak siler.
           divineguard history                       Son tespitleri gösterir.
+          divineguard allow <dosya...>              Yanlış alarm veren dosyaları izin listesine ekler (yönetici).
           divineguard appcontrol status             App Control (bilinmeyen programları engelleme) ve Defender durumu.
           divineguard appcontrol inventory [klasör...]
                                                     Kurulu programları servis aracılığıyla tarar; temiz olanlar
@@ -108,6 +110,9 @@ int Scan(string[] a)
                 case Verdict.Infected:
                     Write(ConsoleColor.Red, $"[TEHDİT] {r.Path}\n         {r.ThreatName} ({r.Engine} motoru)\n");
                     break;
+                case Verdict.Suspicious:
+                    Write(ConsoleColor.Yellow, $"[ŞÜPHELİ] {r.Path}\n         {r.ThreatName} (yalnızca sezgisel, imzasız; dokunulmadı)\n");
+                    break;
                 case Verdict.Error:
                     if (showAll) Write(ConsoleColor.DarkYellow, $"[HATA]   {r.Path}: {r.Message}\n");
                     break;
@@ -122,14 +127,14 @@ int Scan(string[] a)
     }, cts.Token);
 
     Console.WriteLine();
-    Console.WriteLine($"Taranan: {summary.Scanned:N0}  Tehdit: {summary.Infected:N0}  Atlanan: {summary.Skipped:N0}  " +
+    Console.WriteLine($"Taranan: {summary.Scanned:N0}  Tehdit: {summary.Infected:N0}  Şüpheli: {summary.Suspicious:N0}  Atlanan: {summary.Skipped:N0}  " +
                       $"Okunamayan: {summary.Errors:N0}  Süre: {summary.Elapsed.TotalSeconds:0.0} sn");
     if (summary.Infected > 0)
     {
         Write(ConsoleColor.Red, $"{summary.Infected} tehdit bulundu.\n");
         if (a.Contains("--quarantine") && ServiceAsync().GetAwaiter().GetResult() is { } svc)
         {
-            foreach (var t in summary.Threats)
+            foreach (var t in summary.Threats.Where(t => t.IsThreat))
             {
                 var r = svc.SendAsync(IpcCommands.HandleThreat, new() { ["path"] = t.Path }).GetAwaiter().GetResult();
                 var ev = r.Ok ? r.As<DetectionEvent>() : null;
@@ -140,7 +145,7 @@ int Scan(string[] a)
         else if (a.Contains("--quarantine"))
         {
             var handler = new ThreatHandler(paths, () => ThreatAction.Quarantine);
-            foreach (var t in summary.Threats)
+            foreach (var t in summary.Threats.Where(t => t.IsThreat))
             {
                 var ev = handler.HandleAsync(t, "Elle tarama").GetAwaiter().GetResult();
                 Console.WriteLine($"  {ev.Action}: {ev.Path}{(ev.QuarantineId is null ? "" : $" (kimlik {ev.QuarantineId})")}{(ev.Error is null ? "" : $" — {ev.Error}")}");
@@ -176,20 +181,25 @@ async Task<int> ScanViaService(IpcClient svc, string target, bool quarantine, Ca
         if (r.As<ScanJobStatus>() is not { } now) { Error("Servisle bağlantı koptu; tarama yarıda kaldı."); return 2; }
         st = now;
         foreach (var t in st.Threats.Skip(shown))
-            Write(ConsoleColor.Red, $"[TEHDİT] {t.Path}\n         {t.ThreatName} ({t.Engine} motoru)\n");
+            if (t.IsSuspicious) Write(ConsoleColor.Yellow, $"[ŞÜPHELİ] {t.Path}\n         {t.ThreatName} (yalnızca sezgisel, imzasız; dokunulmadı)\n");
+            else Write(ConsoleColor.Red, $"[TEHDİT] {t.Path}\n         {t.ThreatName} ({t.Engine} motoru)\n");
         shown = st.Threats.Count;
         if (st.Done) break;
     }
 
     Console.WriteLine();
-    Console.WriteLine($"Taranan: {st.Scanned:N0}  Tehdit: {st.Threats.Count:N0}  Atlanan: {st.Skipped:N0}  " +
+    var real = st.Threats.Where(t => t.IsThreat).ToList();
+    int suspicious = st.Threats.Count - real.Count;
+    Console.WriteLine($"Taranan: {st.Scanned:N0}  Tehdit: {real.Count:N0}  Şüpheli: {suspicious:N0}  Atlanan: {st.Skipped:N0}  " +
                       $"Okunamayan: {st.Errors:N0}  Süre: {st.ElapsedSeconds:0.0} sn{(st.Cancelled ? "  (iptal edildi)" : "")}");
     if (!st.DeepScanActive) Write(ConsoleColor.DarkYellow, "Not: Derin tarama motoru hazır değildi; tarama hızlı motorlarla yapıldı.\n");
-    if (st.Threats.Count > 0)
+    if (suspicious > 0)
+        Write(ConsoleColor.Yellow, $"{suspicious} şüpheli dosya: karantinaya alınmadı. Güveniyorsanız 'divineguard allow <dosya>', değilse arayüzden karantinaya alın.\n");
+    if (real.Count > 0)
     {
-        Write(ConsoleColor.Red, $"{st.Threats.Count} tehdit bulundu.\n");
+        Write(ConsoleColor.Red, $"{real.Count} tehdit bulundu.\n");
         if (quarantine)
-            foreach (var t in st.Threats)
+            foreach (var t in real)
             {
                 var r = await svc.SendAsync(IpcCommands.HandleThreat, new() { ["path"] = t.Path });
                 var ev = r.Ok ? r.As<DetectionEvent>() : null;
@@ -484,14 +494,28 @@ async Task<int> AppControl(string[] a)
             Console.Write($"\r{js.Scanned:N0} dosya tarandı, {js.Threats.Count} tehdit, {js.ElapsedSeconds:N0} sn   ");
             if (!js.Done) continue;
             Console.WriteLine();
-            foreach (var t in js.Threats) Console.WriteLine($"  TEHDİT: {t.ThreatName} — {t.Path}");
+            foreach (var t in js.Threats) Console.WriteLine($"  {(t.IsSuspicious ? "ŞÜPHELİ (onaylanmadı)" : "TEHDİT")}: {t.ThreatName} — {t.Path}");
             await Task.Delay(3000); // son onaylar politikaya yüklensin
             var after = await svc.GetStatusAsync();
             Console.WriteLine($"Bitti. Yeni onaylanan: {(after?.AppControlApproved ?? before) - before:N0}, toplam onaylı: {after?.AppControlApproved:N0}.");
-            return js.Threats.Count > 0 ? 1 : 0;
+            return js.Threats.Any(t => t.IsThreat) ? 1 : js.Threats.Count > 0 ? 3 : 0;
         }
     }
 
     Error("Kullanım: divineguard appcontrol status | inventory [klasör...]");
     return 2;
+}
+
+async Task<int> Allow(string[] a)
+{
+    if (a.Length == 0) { Error("Kullanım: divineguard allow <dosya...>"); return 2; }
+    if (await ServiceAsync() is not { } svc) { Error("Koruma servisi çalışmıyor."); return 2; }
+    int failed = 0;
+    foreach (var f in a)
+    {
+        var r = await svc.SendAsync(IpcCommands.AllowAdd, new() { ["path"] = Path.GetFullPath(f) });
+        if (Report(r)) Console.WriteLine($"İzin verildi: {f}\n  SHA-256 {r.As<string>()} (dosya değişirse izin geçersiz olur)");
+        else failed++;
+    }
+    return failed > 0 ? 2 : 0;
 }
