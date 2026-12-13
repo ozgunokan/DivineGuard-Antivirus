@@ -12,12 +12,21 @@ public sealed class ScannerHolder
     public ScannerHolder(Func<Scanner> factory)
     {
         _factory = factory;
-        _current = factory();
+        _current = Wire(factory());
+    }
+
+    /// <summary>Güncel tarayıcının bitirdiği her dosya taraması (yeniden yüklemelerde de korunur).</summary>
+    public event Action<ScanResult>? Scanned;
+
+    private Scanner Wire(Scanner s)
+    {
+        s.Scanned = r => Scanned?.Invoke(r);
+        return s;
     }
 
     public ScannerHolder(DivineGuardPaths paths) : this(() => ScannerFactory.Create(paths)) { }
 
     public Scanner Current => _current;
 
-    public void Reload() => _current = _factory();
+    public void Reload() => _current = Wire(_factory());
 }

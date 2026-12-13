@@ -49,6 +49,20 @@ public sealed class Scanner
     /// </summary>
     public ScanResult ScanFile(string path, Func<string, FileStream>? open = null)
     {
+        var r = ScanFileCore(path, open);
+        if (Scanned is { } cb)
+        {
+            try { cb(r); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { } // bildirim taramayı bozmaz
+        }
+        return r;
+    }
+
+    /// <summary>Her dosya taraması bitince çağrılır (servis, temiz programları App Control'e onaylamak için kullanır).</summary>
+    public Action<ScanResult>? Scanned { get; set; }
+
+    private ScanResult ScanFileCore(string path, Func<string, FileStream>? open)
+    {
         try
         {
             using var fs = (open ?? OpenForScan)(path);

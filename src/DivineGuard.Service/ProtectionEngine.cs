@@ -1,7 +1,10 @@
 ﻿using System.Reflection;
 using System.Security.Principal;
 using System.Text.Json;
+using System.Collections.Concurrent;
 using DivineGuard.Core;
+using DivineGuard.Core.AppControl;
+using DivineGuard.Core.Defender;
 using DivineGuard.Core.DeepScan;
 using DivineGuard.Core.Engines;
 using DivineGuard.Core.Ipc;
@@ -33,6 +36,11 @@ public sealed class ProtectionEngine : IAsyncDisposable
     private Settings _settings = new();
     private volatile string? _updateProgress;
     private int _threats;
+    private AppControlManager? _appControl;
+    private CodeIntegrityWatcher? _ciWatcher;
+    private readonly ConcurrentDictionary<string, DateTime> _recentBlocked = new(StringComparer.OrdinalIgnoreCase);
+    private Timer? _defenderTimer;
+    private volatile string? _defenderError;
 
     /// <param name="engineInstallDir">Derin tarama motorunun klasörü; null ise kurulum klasörü (testler kendi klasörünü verir).</param>
     public ProtectionEngine(DivineGuardPaths paths, ILogger log, string? engineInstallDir = null)
@@ -50,6 +58,12 @@ public sealed class ProtectionEngine : IAsyncDisposable
         {
             Interlocked.Increment(ref _threats);
             _log.LogWarning("TEHDİT: {Threat} — {Path} — {Action} ({Source})", ev.ThreatName, ev.Path, ev.Action, ev.Source);
+        };
+        // Temiz çıkan programlar App Control'e onaylanır (yalnızca derin tarama hazırken: imza veritabanı + YARA ile taranmış olmalı).
+        Holder.Scanned += r =>
+        {
+            if (r.Verdict == Verdict.Clean && r.Sha256 is { } sha && _appControl is { Enabled: true } ac && _deep?.State == DeepScanState.Ready)
+                ac.Approve(r.Path, sha);
         };
         using var id = WindowsIdentity.GetCurrent();
         _elevated = id.IsSystem || new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
@@ -69,6 +83,11 @@ public sealed class ProtectionEngine : IAsyncDisposable
         try
         {
             _settings = Settings.Load(_paths, m => _log.LogError("{Message}", m));
+            // Ek korumalar: hata verirlerse kaydedilir, temel koruma (tarama, izleyici, süreç koruması) yine kurulur.
+            try { StartAppControlOnce(); }
+            catch (Exception ex) { _log.LogError(ex, "App Control başlatılamadı; bilinmeyen programları önceden engelleme çalışmıyor."); }
+            try { ApplyDefender(); }
+            catch (Exception ex) { _log.LogError(ex, "Defender ayarı uygulanamadı."); }
 
             if (_monitor is not null) { await _monitor.StopAsync(); _monitor.Dispose(); _monitor = null; }
             _guard?.Dispose();
@@ -112,6 +131,107 @@ public sealed class ProtectionEngine : IAsyncDisposable
             }
         }
         finally { _applyLock.Release(); }
+    }
+
+    private void StartAppControlOnce()
+    {
+        if (_appControl is not null) return;
+        _appControl = new AppControlManager(_paths.AppControlDir, warn: m => _log.LogWarning("{Message}", m));
+        if (!_appControl.Enabled)
+        {
+            _log.LogInformation("App Control kurulu değil (bilinmeyen programları önceden engelleme kapalı).");
+            return;
+        }
+        _appControl.Start();
+        _log.LogInformation("App Control açık ({Mode}), {Count} onaylı dosya.", _appControl.Base!.Mode, _appControl.ApprovedCount);
+        try
+        {
+            _ciWatcher = new CodeIntegrityWatcher(OnCodeIntegrityEvent, m => _log.LogWarning("{Message}", m));
+        }
+        catch (Exception ex) when (ex is System.Diagnostics.Eventing.Reader.EventLogException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _log.LogError(ex, "Code Integrity olayları dinlenemiyor; engellenen yeni programlar kendiliğinden onaylanmayacak.");
+        }
+    }
+
+    /// <summary>
+    /// Windows onaylanmamış bir programı engelledi (veya denetim modunda engellerdi). Dosyayı hemen tara: temizse
+    /// onaylanır ve politika beklemeden yüklenir (kullanıcı programı tekrar açabilir), zararlıysa karantinaya alınır.
+    /// </summary>
+    private void OnCodeIntegrityEvent(string path, bool enforced)
+    {
+        var now = DateTime.UtcNow;
+        // Aynı dosya için art arda gelen olaylar (her yükleme denemesi bir olay) tek taramaya iner.
+        if (_recentBlocked.TryGetValue(path, out var last) && now - last < TimeSpan.FromSeconds(30)) return;
+        _recentBlocked[path] = now;
+        if (_recentBlocked.Count > 5000) _recentBlocked.Clear();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (_deep?.State != DeepScanState.Ready)
+                {
+                    if (enforced) _log.LogWarning("Engellendi, derin tarama henüz hazır olmadığı için onaylanamadı: {Path}", path);
+                    return;
+                }
+                var r = Holder.Current.ScanFile(path); // temizse Scanned olayı onaylar
+                if (r.IsThreat) { await Handler.HandleAsync(r, "App Control", CancellationToken.None); return; }
+                if (r.Verdict == Verdict.Clean && _appControl is { } ac)
+                {
+                    await ac.DeployNowAsync();
+                    if (enforced) _log.LogInformation("Engellenen program tarandı, temiz; onaylandı, yeniden çalıştırılabilir: {Path}", path);
+                }
+            }
+            catch (Exception ex) { _log.LogError(ex, "Engellenen dosya işlenemedi: {Path}", path); }
+        });
+    }
+
+    private string DefenderStatePath => Path.Combine(_paths.Root, "defender-disabled.flag");
+
+    /// <summary>
+    /// Ayar açıksa Defender'ın gerçek zamanlı korumasını kapatır ve dakikada bir kapalı tutar (Windows kendisi geri açabilir).
+    /// Ayar kapalıysa ve Defender'ı daha önce biz kapattıysak geri açar.
+    /// </summary>
+    private void ApplyDefender()
+    {
+        _defenderTimer?.Dispose();
+        _defenderTimer = null;
+        if (_settings.DisableDefender)
+        {
+            _defenderTimer = new Timer(_ => EnforceDefenderOff(), null, TimeSpan.Zero, TimeSpan.FromMinutes(1));
+        }
+        else if (File.Exists(DefenderStatePath))
+        {
+            RestoreDefender("ayar kapatıldı");
+        }
+        else _defenderError = null;
+    }
+
+    private void EnforceDefenderOff()
+    {
+        var err = DefenderControl.SetRealTime(false);
+        if (err is null)
+        {
+            if (!File.Exists(DefenderStatePath))
+            {
+                File.WriteAllText(DefenderStatePath, DateTimeOffset.Now.ToString("O"));
+                _log.LogWarning("Microsoft Defender gerçek zamanlı koruması kapatıldı (DivineGuard çalışırken kapalı kalır).");
+            }
+        }
+        else if (err != _defenderError) _log.LogWarning("Defender kapatılamadı: {Error}", err);
+        _defenderError = err;
+    }
+
+    private void RestoreDefender(string why)
+    {
+        var err = DefenderControl.SetRealTime(true);
+        if (err is null)
+        {
+            try { File.Delete(DefenderStatePath); } catch (IOException) { }
+            _log.LogWarning("Microsoft Defender gerçek zamanlı koruması geri açıldı ({Why}).", why);
+        }
+        else _log.LogError("Defender geri açılamadı ({Why}): {Error}", why, err);
+        _defenderError = err;
     }
 
     private void OnDeepStateChanged()
@@ -174,7 +294,10 @@ public sealed class ProtectionEngine : IAsyncDisposable
             _threats, SafeQuarantineCount(), _settings.ThreatAction,
             (_deep?.State ?? DeepScanState.Disabled).ToString(), _deep?.Detail, _deep?.Signatures ?? 0,
             _deep?.DatabaseVersion ?? 0, _deep?.DatabaseTime, (_deep?.Mode ?? _settings.DeepScanMode).ToString(),
-            _deep?.RuleFiles ?? 0);
+            _deep?.RuleFiles ?? 0,
+            _appControl is { Enabled: true } ac ? ac.Base!.Mode : "Kapalı", _appControl?.ApprovedCount ?? 0,
+            _appControl?.LastDeploy, _appControl?.LastError,
+            _settings.DisableDefender || File.Exists(DefenderStatePath) ? DefenderControl.GetStatus().Text : "", _defenderError);
     }
 
     private int SafeQuarantineCount()
@@ -324,6 +447,11 @@ public sealed class ProtectionEngine : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _defenderTimer?.Dispose();
+        // Servis duruyor: Defender'ı biz kapattıysak geri aç (cihaz korumasız kalmasın).
+        if (File.Exists(DefenderStatePath)) RestoreDefender("DivineGuard durduruluyor");
+        _ciWatcher?.Dispose();
+        if (_appControl is not null) await _appControl.DisposeAsync();
         if (_monitor is not null) await _monitor.StopAsync();
         _monitor?.Dispose();
         _guard?.Dispose();

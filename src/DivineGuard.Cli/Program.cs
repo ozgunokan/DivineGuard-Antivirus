@@ -21,6 +21,7 @@ try
         "selftest" => SelfTest(),
         "quarantine" => await Quarantine(args.Skip(1).ToArray()),
         "history" => History(),
+        "appcontrol" => await AppControl(args.Skip(1).ToArray()),
         _ => Help(),
     };
 }
@@ -67,6 +68,10 @@ int Help()
                                                     Dosyayı geri yükler (kimliğin başı yeterli).
           divineguard quarantine delete <id>        Karantinadaki dosyayı kalıcı olarak siler.
           divineguard history                       Son tespitleri gösterir.
+          divineguard appcontrol status             App Control (bilinmeyen programları engelleme) ve Defender durumu.
+          divineguard appcontrol inventory [klasör...]
+                                                    Kurulu programları servis aracılığıyla tarar; temiz olanlar
+                                                    onaylanır. Varsayılan: Program Files, ProgramData, kullanıcılar.
 
         Çıkış kodları: 0 = temiz, 1 = tehdit bulundu, 2 = hata.
         Veri klasörü: %ProgramData%\DivineGuard (DIVINEGUARD_DATA ile değiştirilebilir)
@@ -432,3 +437,61 @@ static void Write(ConsoleColor color, string text)
 }
 
 static void Error(string msg) => Write(ConsoleColor.Red, "Hata: " + msg + "\n");
+
+async Task<int> AppControl(string[] a)
+{
+    var sub = a.Length > 0 ? a[0].ToLowerInvariant() : "status";
+    if (await ServiceAsync() is not { } svc) { Error("Koruma servisi çalışmıyor."); return 2; }
+    var st = await svc.GetStatusAsync();
+    if (st is null) { Error("Servis durumu okunamadı."); return 2; }
+
+    if (sub == "status")
+    {
+        var mode = st.AppControlMode switch { "Audit" => "denetim modu (engellemez, kaydeder)", "Enforce" => "engelleme modu", _ => "kurulu değil" };
+        Console.WriteLine($"App Control      : {mode}");
+        if (st.AppControlMode != "Kapalı")
+        {
+            Console.WriteLine($"Onaylı dosya     : {st.AppControlApproved:N0}");
+            Console.WriteLine($"Son yükleme      : {(st.AppControlLastDeploy is { } t ? t.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") : "henüz yok")}");
+            if (st.AppControlError is { } e) Console.WriteLine($"Son hata         : {e}");
+            if (!st.DeepReady) Console.WriteLine("Not              : Derin tarama hazır değil; hazır olana kadar yeni dosya onaylanmaz.");
+        }
+        Console.WriteLine($"Microsoft Defender: {(st.DefenderText.Length > 0 ? st.DefenderText : "DivineGuard dokunmuyor")}");
+        if (st.DefenderError is { } de) Console.WriteLine($"Defender uyarısı : {de}");
+        return 0;
+    }
+
+    if (sub == "inventory")
+    {
+        if (st.AppControlMode == "Kapalı") { Error("App Control kurulu değil. Önce: scripts\\appcontrol.ps1 -Mode Audit"); return 2; }
+        if (!st.DeepReady) { Error("Derin tarama henüz hazır değil; birkaç dakika sonra tekrar deneyin."); return 2; }
+        List<string> folders = a.Length > 1 ? [.. a.Skip(1).Select(Path.GetFullPath)]
+            : [.. new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                          Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                          Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))! }
+                .Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase)];
+        Console.WriteLine("Taranıyor (temiz programlar onaylanır): " + string.Join(", ", folders));
+        var start = await svc.SendAsync(IpcCommands.ScanStart, new() { ["paths"] = System.Text.Json.JsonSerializer.Serialize(folders, IpcJson.Options) });
+        if (!Report(start)) return 2;
+        var id = start.As<string>()!;
+        int before = st.AppControlApproved;
+        while (true)
+        {
+            await Task.Delay(2000);
+            var r = await svc.SendAsync(IpcCommands.ScanStatus, new() { ["id"] = id });
+            if (!Report(r)) return 2;
+            var js = r.As<ScanJobStatus>()!;
+            Console.Write($"\r{js.Scanned:N0} dosya tarandı, {js.Threats.Count} tehdit, {js.ElapsedSeconds:N0} sn   ");
+            if (!js.Done) continue;
+            Console.WriteLine();
+            foreach (var t in js.Threats) Console.WriteLine($"  TEHDİT: {t.ThreatName} — {t.Path}");
+            await Task.Delay(3000); // son onaylar politikaya yüklensin
+            var after = await svc.GetStatusAsync();
+            Console.WriteLine($"Bitti. Yeni onaylanan: {(after?.AppControlApproved ?? before) - before:N0}, toplam onaylı: {after?.AppControlApproved:N0}.");
+            return js.Threats.Count > 0 ? 1 : 0;
+        }
+    }
+
+    Error("Kullanım: divineguard appcontrol status | inventory [klasör...]");
+    return 2;
+}

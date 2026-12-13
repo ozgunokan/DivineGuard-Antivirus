@@ -77,6 +77,8 @@ Kurulum hangi değişiklikleri yapacağını listeler ve onay ister.
 | Servis içi taramalar (arayüz ve komut satırı için) | `src/DivineGuard.Service/ScanJobManager.cs` |
 | Arayüz | `src/DivineGuard.App/` |
 | Komut satırı | `src/DivineGuard.Cli/Program.cs` |
+| App Control (bilinmeyen programları çalışmadan önce engelleme) | `src/DivineGuard.Core/AppControl/`, `scripts/appcontrol.ps1` |
+| Defender'ı DivineGuard çalışırken kapatma | `src/DivineGuard.Core/Defender/DefenderControl.cs`, `scripts/defender.ps1` |
 
 ## Kurulum
 
@@ -139,6 +141,24 @@ YARA kurallarını ayrı bir motor değil, derin tarama motoru (libclamav) çal�
 - **Tespit adı:** YARA tespitleri `YARA.<kural adı>` olarak görünür. Böylece bir yanlış alarmın hangi kuraldan geldiği hemen anlaşılır.
 - **Dikkat:** Çok genel yazılmış bir kural zararsız dosyaları da yakalar ve karantinaya aldırabilir. Yeni bir kuralı önce bir klasörde `divineguard scan` ile dene.
 
+## Programları çalışmadan önce engelleme (App Control)
+
+Bir programın çalışmadan önce durdurulması normalde imzalı bir çekirdek sürücüsü ister (ücretli sertifika ve Microsoft onayı). DivineGuard bunun yerine Windows'un içinde gelen **App Control** özelliğini kullanır: ücretsizdir, sürücü ya da sertifika gerektirmez. Windows 11 22H2 veya üstü gerekir.
+
+- **Nasıl çalışır:** Kararı Windows çekirdeği verir. Microsoft imzalı her şey ve DivineGuard'ın kendi klasörü serbesttir. Diğer her program ancak DivineGuard onu tarayıp temiz bulduktan sonra çalışabilir. Servis çökse bile onaylanmamış program çalışamaz.
+- **Onay:** İzlenen klasörlere yazılan programlar yazılır yazılmaz (genelde 1 sn içinde), diğerleri ilk çalıştırılmak istendiğinde taranıp onaylanır. Engelleme modunda ilk çalıştırma birkaç saniye engellenebilir; tekrar açmak yeterlidir. Onaylar, derin tarama hazırken yapılır; tarama ile onay arasında dosya değiştirilirse onaylanmaz.
+- **Önce denetim modu:** `scripts\appcontrol.ps1 -Mode Audit` hiçbir şeyi engellemez, Windows yalnızca "engellerdim" diye kaydeder ve DivineGuard bu programları onaylar. Birkaç gün sonra `-Mode Enforce` ile engellemeye geçilir; betik geçmeden önce hâlâ onaysız görünen programları listeler. `-Mode Remove` kaldırır.
+- **Betikler:** PowerShell ve VBScript denetimi kapalıdır (açılırsa yönetim betikleri bozulur); betikleri gerçek zamanlı koruma tarar.
+- **Durum:** `divineguard appcontrol status`. Kurulu programları baştan onaylamak için: `divineguard appcontrol inventory`.
+- **Kaldırma:** `uninstall-service.ps1` App Control politikalarını da kaldırır; DivineGuard olmadan engelleme kalmaz.
+
+### Microsoft Defender
+
+İki antivirüs aynı dosyayı taramasın diye `scripts\defender.ps1 -Disable`, DivineGuard çalışırken Defender'ın gerçek zamanlı korumasını kapatır; servis durunca geri açılır. Bir bekçi görev, DivineGuard çalışmıyorsa Defender'ı 5 dakika içinde ve her açılışta geri açar. Geri almak: `-Enable`.
+
+- Windows, **Kurcalama Koruması** açıkken hiçbir programın Defender'ı kapatmasına izin vermez. Her cihazda bir kez elle kapatılmalıdır: Windows Güvenliği → Virüs ve tehdit koruması → Ayarları yönet.
+- Windows Güvenliği "virüs koruması kapalı" uyarısı gösterir: DivineGuard'ın Windows'a antivirüs olarak kaydolması Microsoft'un ücretli MVI programını gerektirir.
+
 ## İmzalar
 
 - **Auth-Key:** ücretsiz, https://auth.abuse.ch/ adresinden alınır. Arayüzde Ayarlar'dan veya `divineguard update --auth-key <ANAHTAR>` ile verilir.
@@ -157,13 +177,15 @@ divineguard quarantine list
 divineguard quarantine restore <kimliğin-başı>          # geri yükler ve izin listesine ekler
 divineguard quarantine delete <kimliğin-başı>
 divineguard history                                     # son tespitler
+divineguard appcontrol status                           # App Control ve Defender durumu
+divineguard appcontrol inventory [klasör...]            # kurulu programları tarayıp onaylar
 ```
 
 Servis çalışıyorsa `update` güncellemeyi servise yaptırır. Çıkış kodları: 0 = temiz, 1 = tehdit, 2 = hata. Test için veri klasörü `DIVINEGUARD_DATA` ortam değişkeniyle değiştirilebilir.
 
 ## Sıradaki adımlar
 
-1. YARA motoru
+1. App Control: arayüzde durum ve "engellendi, taranıyor" bildirimi
 2. Web koruması (zararlı alan adlarını engelleme), USB taraması
 3. Tek dosyalık kurulum programı (setup.exe)
 

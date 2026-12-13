@@ -27,6 +27,12 @@ public sealed class Settings
     /// <summary>Hafif: güncel tehdit imzaları. Tam: eski zararlı arşivi de dahil.</summary>
     public DeepScan.DeepScanMode DeepScanMode { get; set; } = DeepScan.DeepScanMode.Light;
 
+    /// <summary>
+    /// DivineGuard çalışırken Microsoft Defender'ın gerçek zamanlı korumasını kapat (iki antivirüs aynı dosyayı taramasın).
+    /// Servis durunca Defender geri açılır. Windows'ta Kurcalama Koruması kapalı olmalıdır.
+    /// </summary>
+    public bool DisableDefender { get; set; }
+
     /// <summary>İzlenecek klasörler. Boşsa varsayılanlar kullanılır (<see cref="DefaultWatchedFolders"/>).</summary>
     public List<string> WatchedFolders { get; set; } = [];
 

@@ -91,7 +91,13 @@ public sealed record ServiceStatus(
     uint DeepDbVersion = 0,
     DateTimeOffset? DeepDbTime = null,
     string DeepMode = "Light",
-    int DeepRuleFiles = 0)
+    int DeepRuleFiles = 0,
+    string AppControlMode = "Kapalı",     // Kapalı, Audit (denetim), Enforce (engelleme)
+    int AppControlApproved = 0,
+    DateTimeOffset? AppControlLastDeploy = null,
+    string? AppControlError = null,
+    string DefenderText = "",
+    string? DefenderError = null)
 {
     public bool DeepReady => DeepState == "Ready";
 

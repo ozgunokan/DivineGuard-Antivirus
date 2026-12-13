@@ -28,7 +28,7 @@ foreach ($p in @(
 }
 
 New-Item -ItemType Directory "$OutDir\scripts" | Out-Null
-foreach ($f in 'install-service.ps1', 'uninstall-service.ps1', 'clamav-talos-signing-key.asc') {
+foreach ($f in 'install-service.ps1', 'uninstall-service.ps1', 'appcontrol.ps1', 'defender.ps1', 'clamav-talos-signing-key.asc') {
     Copy-Item "$root\scripts\$f" "$OutDir\scripts\$f"
 }
 Copy-Item "$root\LICENSE", "$root\README.md" $OutDir

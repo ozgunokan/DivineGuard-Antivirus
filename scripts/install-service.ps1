@@ -161,12 +161,21 @@ Get-Process DivineGuard -ErrorAction SilentlyContinue | Stop-Process -Force
 # Servisin başlattığı yardımcılar (güncelleyici; eski sürümlerden kalan clamd) çalışıyorsa kapat.
 Get-Process clamd, freshclam, dgupdate -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$InstallDir\*" } | Stop-Process -Force
 
+function Remove-OldProgramFiles {
+    # Eski program dosyalarını siler: dotnet publish var olan klasöre yalnızca "daha yeni" dosyaları kopyalar; eski sürümden kalan bir kitaplık
+    # (ör. farklı sürümlü bir .NET paketi) yerinde kalıp servisi çökertebilir.
+    # (engine\ klasörüne ve verilere dokunulmaz.)
+    foreach ($sub in 'service', 'app') { if (Test-Path "$InstallDir\$sub") { Remove-Item -Recurse -Force "$InstallDir\$sub" } }
+    if (Test-Path $InstallDir) { Get-ChildItem $InstallDir -File | Remove-Item -Force }
+}
+
 if ($prebuilt) {
     # Hazır paket: .NET 10 masaüstü çalışma zamanı gerekir (SDK gerekmez).
     $runtimes = & dotnet --list-runtimes 2>$null
     if (-not ($runtimes -match '^Microsoft\.WindowsDesktop\.App 10\.')) {
         throw ".NET 10 Masaüstü Çalışma Zamanı bulunamadı. https://dotnet.microsoft.com/download/dotnet/10.0 adresinden '.NET Desktop Runtime 10' (x64) kurup tekrar deneyin."
     }
+    Remove-OldProgramFiles
     Write-Host "Programlar kopyalanıyor..."
     New-Item -ItemType Directory -Force "$InstallDir\service", "$InstallDir\app" | Out-Null
     Copy-Item "$root\service\*" "$InstallDir\service" -Recurse -Force
@@ -175,6 +184,7 @@ if ($prebuilt) {
     foreach ($f in 'LICENSE', 'README.md') { if (Test-Path "$root\$f") { Copy-Item "$root\$f" $InstallDir -Force } }
 } else {
     Write-Host "Derleniyor..."
+    Remove-OldProgramFiles
     dotnet publish "$root\src\DivineGuard.Service" -c Release -r win-x64 --self-contained false -o "$InstallDir\service" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Servis derlenemedi." }
     dotnet publish "$root\src\DivineGuard.App" -c Release -r win-x64 --self-contained false -o "$InstallDir\app" | Out-Host

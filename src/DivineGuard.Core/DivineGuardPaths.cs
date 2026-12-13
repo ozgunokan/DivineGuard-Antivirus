@@ -30,6 +30,8 @@ public sealed class DivineGuardPaths
     public string EngineDataDir => Path.Combine(Root, "engine");
     /// <summary>Kullanıcının kendi YARA kuralları (.yar/.yara). Yalnızca yöneticiler yazabilir.</summary>
     public string RulesDir => Path.Combine(Root, "rules");
+    /// <summary>Windows App Control: temel politika bilgisi, onaylı programlar listesi ve üretilen ek politika.</summary>
+    public string AppControlDir => Path.Combine(Root, "appcontrol");
 
     /// <summary>
     /// Derin tarama motorunun kütüphaneleri. Varsayılan: %ProgramFiles%\DivineGuard\engine.
