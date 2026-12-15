@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Management;
@@ -14,10 +14,24 @@ namespace DivineGuard.Setup
     {
         public const string InstallDir = @"C:\Program Files\DivineGuard";
 
-        /// <summary>App Control (CiTool) Windows 11 22H2 (derleme 22621) ve sonrasında var.</summary>
         public static int WindowsBuild => Environment.OSVersion.Version.Build;
+
+        /// <summary>
+        /// App Control: Windows 10 1903 (derleme 18362) ve sonrası; politika araçları (ConfigCI modülü) ve
+        /// Microsoft'un örnek politikası gerekir. Windows 11 22H2+ politikaları CiTool ile yükler; öncesinde
+        /// (Windows 10) dosya etkin politikalar klasörüne yazılır ve kaldırma yeniden başlatınca tamamlanır.
+        /// </summary>
         public static bool AppControlSupported =>
-            WindowsBuild >= 22621 && File.Exists(Path.Combine(Environment.SystemDirectory, "CiTool.exe"));
+            WindowsBuild >= 18362
+            && Directory.Exists(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\Modules\ConfigCI"))
+            && File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"schemas\CodeIntegrity\ExamplePolicies\AllowMicrosoft.xml"));
+
+        /// <summary>Politikalar CiTool ile yeniden başlatmadan yüklenip kaldırılabiliyor mu (Windows 11 22H2+).</summary>
+        public static bool HasCiTool => File.Exists(Path.Combine(Environment.SystemDirectory, "CiTool.exe"));
+
+        public static string AppControlUnsupportedReason =>
+            WindowsBuild < 18362 ? $"Windows derleme {WindowsBuild}: App Control için Windows 10 1903 veya üstü gerekir."
+            : "Bu Windows sürümünde App Control politika araçları (ConfigCI) yok.";
 
         public static bool IsInstalled => File.Exists(Path.Combine(InstallDir, @"service\DivineGuardService.exe"));
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -50,7 +50,7 @@ namespace DivineGuard.Setup
                 await RunScriptAsync(Path.Combine(scripts, "install-service.ps1"), update ? "-Yes -NoLaunch -RelaunchTray" : "-Yes -NoLaunch");
 
                 if (!Checks.AppControlSupported)
-                    _log($"App Control atlandı: Windows 11 22H2 veya üstü gerekir (bu bilgisayar: derleme {Checks.WindowsBuild}).");
+                    _log("App Control atlandı: " + Checks.AppControlUnsupportedReason);
                 else if (Checks.AppControlMode() is string mode)
                     _log($"App Control zaten açık ({(mode == "Enforce" ? "engelleme" : "denetim")} modu); değiştirilmedi.");
                 else

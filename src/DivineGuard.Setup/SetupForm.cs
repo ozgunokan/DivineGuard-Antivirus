@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -127,8 +127,9 @@ namespace DivineGuard.Setup
             {
                 bool ok = true;
                 Set(_checkWindows, Checks.AppControlSupported,
-                    Checks.AppControlSupported ? $"Windows sürümü uygun (derleme {Checks.WindowsBuild})."
-                        : $"Windows derleme {Checks.WindowsBuild}: App Control için Windows 11 22H2 gerekir. DivineGuard kurulur, programları çalışmadan önce engelleme kapalı kalır.",
+                    !Checks.AppControlSupported ? Checks.AppControlUnsupportedReason + " DivineGuard kurulur, programları çalışmadan önce engelleme kapalı kalır."
+                        : Checks.HasCiTool ? $"Windows sürümü uygun (derleme {Checks.WindowsBuild})."
+                        : $"Windows sürümü uygun (derleme {Checks.WindowsBuild}). App Control kaldırılırken yeniden başlatma gerekir.",
                     warnOnly: true);
                 bool rt = Checks.DesktopRuntimeInstalled();
                 Set(_checkRuntime, true, rt ? ".NET 10 Masaüstü Çalışma Zamanı kurulu." : ".NET 10 Masaüstü Çalışma Zamanı yok: kurulumda Microsoft'tan indirilecek (~60 MB).");

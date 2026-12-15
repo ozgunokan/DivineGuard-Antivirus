@@ -298,6 +298,15 @@ public sealed class AppControlTests
         Assert.Null(WindowsPolicyDeployer.ReadPolicyId(Path.Combine(env.Root, "yok.xml")));
     }
 
+    [Fact]
+    public void Windows10_PolicyFileGoesToActiveFolderNamedById()
+    {
+        // CiTool olmayan Windows'ta politika, çoklu politika klasörüne "{kimlik}.cip" adıyla yazılır.
+        var path = WindowsPolicyDeployer.ActivePolicyPath("{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEF}");
+        Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+            @"CodeIntegrity\CiPolicies\Active\{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEF}.cip"), path, ignoreCase: true);
+    }
+
     private static async Task AssertAccepted(TempEnv env, string policyXml, string name)
     {
         var xml = Path.Combine(env.Root, name + ".xml");

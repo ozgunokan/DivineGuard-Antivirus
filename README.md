@@ -157,7 +157,7 @@ YARA kurallarını ayrı bir motor değil, derin tarama motoru (libclamav) çal�
 
 ## Programları çalışmadan önce engelleme (App Control)
 
-Bir programın çalışmadan önce durdurulması normalde imzalı bir çekirdek sürücüsü ister (ücretli sertifika ve Microsoft onayı). DivineGuard bunun yerine Windows'un içinde gelen **App Control** özelliğini kullanır: ücretsizdir, sürücü ya da sertifika gerektirmez. Windows 11 22H2 veya üstü gerekir.
+Bir programın çalışmadan önce durdurulması normalde imzalı bir çekirdek sürücüsü ister (ücretli sertifika ve Microsoft onayı). DivineGuard bunun yerine Windows'un içinde gelen **App Control** özelliğini kullanır: ücretsizdir, sürücü ya da sertifika gerektirmez. Windows 10 1903 veya üstü gerekir. Windows 11 22H2 ve sonrasında politikalar yeniden başlatmadan yüklenip kaldırılır; Windows 10'da da yeniden başlatmadan yüklenir, ama kaldırma yeniden başlatınca tamamlanır.
 
 - **Nasıl çalışır:** Kararı Windows çekirdeği verir. Microsoft imzalı her şey ve DivineGuard'ın kendi klasörü serbesttir. Diğer her program ancak DivineGuard onu tarayıp temiz bulduktan sonra çalışabilir. Servis çökse bile onaylanmamış program çalışamaz.
 - **Onay:** İzlenen klasörlere yazılan programlar yazılır yazılmaz (genelde 1 sn içinde), diğerleri ilk çalıştırılmak istendiğinde taranıp onaylanır. Engelleme modunda ilk çalıştırma birkaç saniye engellenebilir; tekrar açmak yeterlidir. Onaylar, derin tarama hazırken yapılır; tarama ile onay arasında dosya değiştirilirse onaylanmaz.

@@ -14,7 +14,9 @@
 
   Script (PowerShell, VBScript) denetimi kapalıdır: açılırsa PowerShell kısıtlı dil moduna geçer ve yönetim
   betikleri bozulur. Betikleri DivineGuard'ın gerçek zamanlı koruması tarar.
-  Ücretsizdir; sürücü, sertifika veya ek lisans gerekmez. Windows 11 22H2 ve üstü (CiTool) gerekir.
+  Ücretsizdir; sürücü, sertifika veya ek lisans gerekmez. Windows 10 1903 ve üstü gerekir.
+  Windows 11 22H2+ politikaları CiTool ile yükler/kaldırır. Daha eski sürümlerde (Windows 10) politika dosyası
+  etkin politikalar klasörüne yazılıp WMI ile yeniletilir; kaldırma ise yeniden başlatınca tamamlanır.
 #>
 param(
     [Parameter(Mandatory)][ValidateSet('Audit', 'Enforce', 'Remove')][string]$Mode,
@@ -26,7 +28,10 @@ $dir = "$data\appcontrol"
 $baseInfo = "$dir\base.json"
 $ciTool = "$env:SystemRoot\System32\CiTool.exe"
 
-if (-not (Test-Path $ciTool)) { throw "Bu Windows sürümünde CiTool yok (Windows 11 22H2 veya üstü gerekir)." }
+$hasCiTool = Test-Path $ciTool
+$activeDir = "$env:SystemRoot\System32\CodeIntegrity\CiPolicies\Active"
+$script:restartNeeded = $false
+if ([Environment]::OSVersion.Version.Build -lt 18362) { throw "App Control için Windows 10 1903 (derleme 18362) veya üstü gerekir." }
 if (-not (Get-Command ConvertFrom-CIPolicy -ErrorAction SilentlyContinue)) { throw "ConfigCI PowerShell modülü bulunamadı." }
 if (-not (Get-Service DivineGuard -ErrorAction SilentlyContinue)) { throw "Önce DivineGuard'ı kurun (scripts\install-service.ps1)." }
 
@@ -49,6 +54,27 @@ function Invoke-CiTool([string[]]$CiArgs, [switch]$AllowMissing) {
     throw ("CiTool {0} başarısız: 0x{1:X8} {2}" -f ($CiArgs -join ' '), [uint32]($r -band 0xFFFFFFFF), $out.Trim())
 }
 
+# Politikayı yükler: CiTool varsa onunla, yoksa (Windows 10) etkin klasöre yazıp WMI ile yeniletir.
+function Install-CIPolicyFile([string]$Cip, [string]$Id) {
+    if ($hasCiTool) { Invoke-CiTool @('--update-policy', $Cip); return }
+    New-Item -ItemType Directory -Force $activeDir | Out-Null
+    Copy-Item $Cip "$activeDir\$Id.cip" -Force
+    try {
+        $r = Invoke-CimMethod -Namespace root\Microsoft\Windows\CI -ClassName PS_UpdateAndCompareCIPolicy -MethodName Update -Arguments @{ FilePath = "$activeDir\$Id.cip" }
+        $code = [uint32]$r.ReturnValue
+    } catch { $code = 0xFFFFFFFF; Write-Warning $_.Exception.Message }
+    if ($code -ne 0) {
+        Write-Warning ("Windows politikayı hemen yenileyemedi (0x{0:X8}); bilgisayar yeniden başlatılınca etkin olur." -f $code)
+        $script:restartNeeded = $true
+    }
+}
+
+# Politikayı kaldırır. Windows 10'da dosya silinir; politika yeniden başlatınca tamamen kalkar.
+function Remove-CIPolicyFile([string]$Id) {
+    if ($hasCiTool) { Invoke-CiTool @('--remove-policy', $Id) -AllowMissing; return }
+    if (Test-Path "$activeDir\$Id.cip") { Remove-Item "$activeDir\$Id.cip" -Force; $script:restartNeeded = $true }
+}
+
 function Get-Info {
     if (Test-Path $baseInfo) { return Get-Content $baseInfo -Raw | ConvertFrom-Json }
     return $null
@@ -64,16 +90,17 @@ if ($Mode -eq 'Remove') {
     if (-not $info) { Write-Host "App Control kurulu değil; yapılacak bir şey yok."; return }
     if (-not (Confirm-Step @"
 App Control kaldırılacak:
-  - DivineGuard'ın temel ve ek politikaları Windows'tan kaldırılır (yeniden başlatma gerekmez).
+  - DivineGuard'ın temel ve ek politikaları Windows'tan kaldırılır$(if ($hasCiTool) { ' (yeniden başlatma gerekmez)' } else { ' (Windows 10: yeniden başlatınca tamamen kalkar)' }).
   - Onaylı programlar listesi ($dir\approved.jsonl) saklanır; yeniden kurulunca kullanılır.
 "@)) { Write-Host "İptal edildi; hiçbir şey değiştirilmedi."; return }
     $state = if (Test-Path "$dir\state.json") { Get-Content "$dir\state.json" -Raw | ConvertFrom-Json }
     foreach ($id in @($state.supplementalPolicyId, $state.recentPolicyId, $info.basePolicyId)) {
-        if ($id) { Invoke-CiTool @('--remove-policy', $id) -AllowMissing; Write-Host "  Kaldırıldı: $id" }
+        if ($id) { Remove-CIPolicyFile $id; Write-Host "  Kaldırıldı: $id" }
     }
     Remove-Item $baseInfo
     Restart-Protection
     Write-Host "App Control kaldırıldı."
+    if ($script:restartNeeded) { Write-Host "Politikalar bilgisayar yeniden başlatılınca tamamen kalkar." -ForegroundColor Yellow }
     return
 }
 
@@ -113,7 +140,7 @@ App Control ENGELLEME moduna geçecek:
 elseif (-not $info) {
     if (-not (Confirm-Step @"
 App Control DENETİM modunda kurulacak:
-  - Windows'a "DivineGuard Temel" politikası yüklenir (Microsoft imzalı her şey serbest). Yeniden başlatma gerekmez.
+  - Windows'a "DivineGuard Temel" politikası yüklenir (Microsoft imzalı her şey serbest).
   - Hiçbir program engellenmez; Windows yalnızca onaylanmamış programları kaydeder, DivineGuard onları tarayıp onaylar.
   - Birkaç gün sonra: scripts\appcontrol.ps1 -Mode Enforce   Kaldırmak için: -Mode Remove
 "@)) { Write-Host "İptal edildi; hiçbir şey değiştirilmedi."; return }
@@ -142,9 +169,10 @@ if ($Mode -eq 'Audit') { Set-RuleOption -FilePath $xml -Option 3 } else { Set-Ru
 [xml]$doc = Get-Content $xml
 $baseId = $doc.SiPolicy.PolicyID
 ConvertFrom-CIPolicy -XmlFilePath $xml -BinaryFilePath "$dir\base.cip" | Out-Null
-Invoke-CiTool @('--update-policy', "$dir\base.cip")
+Install-CIPolicyFile "$dir\base.cip" $baseId
 @{ basePolicyId = $baseId; mode = $Mode } | ConvertTo-Json | Set-Content $baseInfo -Encoding utf8
 Write-Host "Temel politika yüklendi: $baseId ($Mode)."
+if ($script:restartNeeded) { Write-Host "Politika bilgisayar yeniden başlatılınca etkin olur." -ForegroundColor Yellow }
 Restart-Protection
 Start-Sleep 5
 & "$env:ProgramFiles\DivineGuard\divineguard.exe" appcontrol status

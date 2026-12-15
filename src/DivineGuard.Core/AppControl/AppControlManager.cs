@@ -278,7 +278,8 @@ public sealed class AppControlManager : IAsyncDisposable
 
 /// <summary>
 /// Gerçek yükleme: ConvertFrom-CIPolicy (Windows PowerShell'in ConfigCI modülü) ile ikili biçime çevirir,
-/// CiTool --update-policy ile yeniden başlatmadan yükler. Yönetici/SYSTEM yetkisi gerekir.
+/// CiTool --update-policy ile yeniden başlatmadan yükler (Windows 11 22H2+). CiTool yoksa (Windows 10 1903+)
+/// dosyayı etkin politikalar klasörüne yazıp WMI ile yeniletir. Yönetici/SYSTEM yetkisi gerekir.
 /// </summary>
 public sealed class WindowsPolicyDeployer : IPolicyDeployer
 {
@@ -294,6 +295,7 @@ public sealed class WindowsPolicyDeployer : IPolicyDeployer
         if (convert.Code != 0) return "Politika dönüştürülemedi: " + convert.Output.Trim();
 
         var ciTool = Path.Combine(Sys32, "CiTool.exe");
+        if (!File.Exists(ciTool)) return DeployWithoutCiTool(xmlPath, binaryPath);
         var update = await RunAsync(ciTool, ["--update-policy", binaryPath, "-json"], ct).ConfigureAwait(false);
         var error = ParseCiToolResult(update.Code, update.Output);
         if (error is null || !RecoverableErrors.Any(error.Contains) || ReadPolicyId(xmlPath) is not { } id) return error;
@@ -310,6 +312,51 @@ public sealed class WindowsPolicyDeployer : IPolicyDeployer
     }
 
     private static readonly string[] RecoverableErrors = ["0x80070032", "0x800711C7"];
+
+    /// <summary>
+    /// Windows 10 (1903+) ve 22H2 öncesi Windows 11: CiTool yok. Microsoft'un belgelediği yol: ikili politika
+    /// CodeIntegrity\CiPolicies\Active\{PolicyID}.cip olarak yazılır, Windows'a politikaları yeniden okuması
+    /// WMI ile söylenir (PS_UpdateAndCompareCIPolicy.Update). Yenileme başarısız olsa bile dosya yerindedir ve
+    /// bir sonraki açılışta etkinleşir.
+    /// </summary>
+    private static string? DeployWithoutCiTool(string xmlPath, string binaryPath)
+    {
+        if (ReadPolicyId(xmlPath) is not { } id) return "Politika kimliği okunamadı.";
+        string target;
+        try
+        {
+            target = ActivePolicyPath(id);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            // Önce yanına yaz, sonra tek adımda değiştir: Windows yarım yazılmış bir politika dosyası görmesin.
+            var temp = target + ".yeni";
+            File.Copy(binaryPath, temp, overwrite: true);
+            File.Move(temp, target, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return "Politika dosyası yazılamadı: " + ex.Message; }
+        return RefreshPolicies(target);
+    }
+
+    /// <summary>Çoklu politika biçiminde etkin politika dosyasının yeri (kimlik süslü parantezli: "{...}").</summary>
+    internal static string ActivePolicyPath(string policyId) =>
+        Path.Combine(Sys32, "CodeIntegrity", "CiPolicies", "Active", policyId.Trim() + ".cip");
+
+    /// <summary>Windows'a etkin politikaları yeniden okutur (CiTool olmayan sürümler). Başarıda null.</summary>
+    private static string? RefreshPolicies(string policyFile)
+    {
+        try
+        {
+            using var cls = new System.Management.ManagementClass(@"root\Microsoft\Windows\CI", "PS_UpdateAndCompareCIPolicy", null);
+            using var input = cls.GetMethodParameters("Update");
+            input["FilePath"] = policyFile;
+            using var output = cls.InvokeMethod("Update", input, null);
+            var code = Convert.ToUInt32(output?["ReturnValue"] ?? 0u);
+            return code == 0 ? null : $"Windows politikayı yenileyemedi (0x{code:X8}); bir sonraki yeniden başlatmada etkin olur.";
+        }
+        catch (Exception ex) when (ex is System.Management.ManagementException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        {
+            return $"Windows politikayı yenileyemedi ({ex.Message.Trim()}); bir sonraki yeniden başlatmada etkin olur.";
+        }
+    }
 
     /// <summary>Politika XML'indeki PolicyID ("{...}").</summary>
     internal static string? ReadPolicyId(string xmlPath)

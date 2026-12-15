@@ -18,12 +18,18 @@ if (Test-Path "$ac\base.json") {
     $ids = @((Get-Content "$ac\base.json" -Raw | ConvertFrom-Json).basePolicyId)
     if (Test-Path "$ac\state.json") { $st = Get-Content "$ac\state.json" -Raw | ConvertFrom-Json; $ids += $st.supplementalPolicyId, $st.recentPolicyId }
     foreach ($id in $ids | Where-Object { $_ }) {
-        $ErrorActionPreference = 'Continue'
-        & "$env:SystemRoot\System32\CiTool.exe" --remove-policy $id -json 2>&1 | Out-Null
-        $ErrorActionPreference = 'Stop'
+        if (Test-Path "$env:SystemRoot\System32\CiTool.exe") {
+            $ErrorActionPreference = 'Continue'
+            & "$env:SystemRoot\System32\CiTool.exe" --remove-policy $id -json 2>&1 | Out-Null
+            $ErrorActionPreference = 'Stop'
+        } else {
+            # Windows 10: CiTool yok; dosyayı silmek yeterli, politika yeniden başlatınca tamamen kalkar.
+            Remove-Item "$env:SystemRoot\System32\CodeIntegrity\CiPolicies\Active\$id.cip" -Force -ErrorAction SilentlyContinue
+            $acRestart = $true
+        }
     }
     Remove-Item "$ac\base.json"
-    Write-Host "App Control politikaları kaldırıldı."
+    Write-Host "App Control politikaları kaldırıldı.$(if ($acRestart) { ' Bilgisayar yeniden başlatılınca tamamen kalkarlar.' })"
 }
 
 Get-Process DivineGuard -ErrorAction SilentlyContinue | Stop-Process -Force
