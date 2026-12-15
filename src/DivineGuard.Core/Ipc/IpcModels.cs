@@ -12,6 +12,8 @@ public static class IpcCommands
     public const string QuarantineRestore = "quarantine.restore"; // yönetici
     public const string QuarantineDelete = "quarantine.delete";
     public const string HandleThreat = "threat.handle";
+    public const string ProtectionPause = "protection.pause";     // yönetici: dakika (0 = bilgisayar yeniden başlatılana kadar)
+    public const string ProtectionResume = "protection.resume";   // herkes (korumayı açmak güvenlidir)
     public const string AllowAdd = "allow.add";                   // yönetici: dosyayı izin listesine ekler (yanlış alarm)
     public const string UpdateNow = "update.now";
     public const string SettingsGet = "settings.get";
@@ -98,8 +100,15 @@ public sealed record ServiceStatus(
     DateTimeOffset? AppControlLastDeploy = null,
     string? AppControlError = null,
     string DefenderText = "",
-    string? DefenderError = null)
+    string? DefenderError = null,
+    DateTimeOffset? PausedUntil = null,     // koruma süreli duraklatıldıysa bitiş zamanı
+    bool PausedUntilRestart = false)        // koruma bilgisayar yeniden başlatılana kadar duraklatıldı
 {
+    public bool Paused => PausedUntilRestart || PausedUntil is not null;
+
+    /// <summary>"15:42'ye kadar" / "yeniden başlatılana kadar".</summary>
+    public string PauseText => PausedUntilRestart ? "bilgisayar yeniden başlatılana kadar" : PausedUntil is { } t ? $"{t.LocalDateTime:HH:mm}'e kadar" : "";
+
     public bool DeepReady => DeepState == "Ready";
 
     /// <summary>Kullanıcıya gösterilecek kısa derin tarama durumu.</summary>
@@ -128,4 +137,5 @@ public sealed record SettingsView(
     bool HasAuthKey,
     string? NewAuthKey = null, // yeni anahtar: sadece settings.set'te, değiştirilecekse doldurulur
     bool DeepScanEnabled = true,
-    DeepScan.DeepScanMode DeepScanMode = DeepScan.DeepScanMode.Light);
+    DeepScan.DeepScanMode DeepScanMode = DeepScan.DeepScanMode.Light,
+    List<string>? Exclusions = null);

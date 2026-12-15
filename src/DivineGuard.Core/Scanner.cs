@@ -13,6 +13,11 @@ public sealed class ScannerOptions
     public int MaxParallelism { get; init; } = Math.Max(1, Environment.ProcessorCount - 1);
     /// <summary>Taranmayacak klasörler (örneğin karantina klasörü).</summary>
     public IReadOnlyList<string> ExcludedDirectories { get; init; } = [];
+    /// <summary>
+    /// Kullanıcının tarama dışında bıraktığı klasör ve dosyalar (<see cref="Settings.Exclusions"/>). Bu yollardaki dosyalar
+    /// motorlara gösterilmez, temiz sayılır (özeti yine hesaplanır: App Control onayı için gerekir).
+    /// </summary>
+    public IReadOnlyList<string> UserExclusions { get; init; } = [];
     /// <summary>Güvenli kabul edilen dosyalar; bunlar hiçbir motor tarafından tehdit sayılmaz.</summary>
     public AllowList? AllowList { get; init; }
     /// <summary>
@@ -34,6 +39,7 @@ public sealed class Scanner
     private readonly IReadOnlyList<IScanEngine> _engines;
     private readonly ScannerOptions _options;
     private readonly string[] _excluded;
+    private readonly string[] _userDirs, _userFiles;
 
     public Scanner(IEnumerable<IScanEngine> engines, ScannerOptions? options = null)
     {
@@ -42,6 +48,25 @@ public sealed class Scanner
         _excluded = _options.ExcludedDirectories
             .Select(d => Path.TrimEndingDirectorySeparator(Path.GetFullPath(d)) + Path.DirectorySeparatorChar)
             .ToArray();
+        var user = _options.UserExclusions.Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p))
+            .Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p.Trim()))).ToArray();
+        // Var olan bir dosya tek dosya olarak, geri kalan her şey (klasör ya da henüz olmayan yol) klasör olarak eşleşir.
+        _userFiles = user.Where(File.Exists).ToArray();
+        _userDirs = user.Where(p => !File.Exists(p)).Select(p => p + Path.DirectorySeparatorChar).ToArray();
+    }
+
+    /// <summary>Yol kullanıcının tarama dışında bıraktığı bir klasörün içinde mi, ya da dışarıda bırakılan dosyanın kendisi mi.</summary>
+    public bool IsUserExcluded(string path)
+    {
+        if (_userDirs.Length == 0 && _userFiles.Length == 0) return false;
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+        foreach (var f in _userFiles)
+            if (string.Equals(full, f, StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (var d in _userDirs)
+            if (full.StartsWith(d, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     public IReadOnlyList<IScanEngine> Engines => _engines;
@@ -144,6 +169,8 @@ public sealed class Scanner
 
         if (_options.AllowList?.Contains(hash) == true)
             return new ScanResult(displayPath, Verdict.Clean, Sha256: hash.ToString(), Message: "İzin listesinde.");
+        if (IsUserExcluded(displayPath))
+            return new ScanResult(displayPath, Verdict.Clean, Sha256: hash.ToString(), Message: "Tarama dışında bırakıldı.");
 
         foreach (var engine in _engines)
         {
@@ -203,7 +230,7 @@ public sealed class Scanner
         };
         foreach (var f in Directory.EnumerateFiles(root, "*", eo))
         {
-            if (IsExcluded(f)) continue;
+            if (IsExcluded(f) || IsUserExcluded(f)) continue;
             yield return f;
         }
     }

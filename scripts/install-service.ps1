@@ -17,6 +17,8 @@ param(
     # İnternetsiz kurulum için önceden indirilmiş clamav-<sürüm>.win.x64.zip yolu.
     [string]$EnginePackage,
     [switch]$SkipEngine,
+    # Kurulumdan sonra arayüzü açma (kurulum programı yeniden başlatma istediği için; arayüz açılışta tepsiden başlar).
+    [switch]$NoLaunch,
     # Değişiklik listesini onaylamadan kur (otomatik kurulum için).
     [switch]$Yes
 )
@@ -296,5 +298,28 @@ Write-Host "Kuruldu."
 Write-Host "  Arayüz           : $app (Başlat menüsü ve masaüstünde 'DivineGuard')"
 Write-Host "  Komut satırı     : $InstallDir\divineguard.exe"
 
+# --- Yönetim betikleri ve "Uygulamalar"daki kaldırma kaydı ---------------------------------
+# Kaldırma, App Control ve Defender betikleri program klasörüne kopyalanır; böylece kurulum dosyası silinse de kullanılabilir.
+New-Item -ItemType Directory -Force "$InstallDir\scripts" | Out-Null
+foreach ($f in 'uninstall-service.ps1', 'appcontrol.ps1', 'defender.ps1') {
+    if (Test-Path "$PSScriptRoot\$f") { Copy-Item "$PSScriptRoot\$f" "$InstallDir\scripts\$f" -Force }
+}
+$uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\DivineGuard'
+$ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$version = (Get-Item "$InstallDir\service\DivineGuardService.exe").VersionInfo.ProductVersion
+New-Item -Force $uninstallKey | Out-Null
+$uninstallValues = @{
+    DisplayName     = 'DivineGuard Antivirüs'
+    DisplayVersion  = "$version"
+    Publisher       = 'DivineGuard project'
+    DisplayIcon     = "$app,0"
+    InstallLocation = $InstallDir
+    # Kaldırma betiği yönetici ister: yükseltilmiş bir PowerShell penceresinde açılır.
+    UninstallString = "`"$ps`" -NoProfile -WindowStyle Hidden -Command `"Start-Process '$ps' -Verb RunAs -ArgumentList '-NoExit -NoProfile -ExecutionPolicy Bypass -File \`"$InstallDir\scripts\uninstall-service.ps1\`"'`""
+}
+foreach ($k in $uninstallValues.Keys) { Set-ItemProperty $uninstallKey -Name $k -Value $uninstallValues[$k] }
+Set-ItemProperty $uninstallKey -Name NoModify -Value 1 -Type DWord
+Set-ItemProperty $uninstallKey -Name NoRepair -Value 1 -Type DWord
+
 # Arayüzü yönetici olmadan, normal kullanıcı olarak aç (explorer üzerinden).
-Start-Process explorer.exe "`"$app`""
+if (-not $NoLaunch) { Start-Process explorer.exe "`"$app`"" }

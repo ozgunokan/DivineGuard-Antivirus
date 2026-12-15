@@ -27,6 +27,11 @@ public sealed class ProtectionEngine : IAsyncDisposable
     private readonly ILogger _log;
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
     private readonly SemaphoreSlim _applyLock = new(1, 1);
+    // Koruma duraklatma: yalnızca bellekte tutulur, servis (bilgisayar) yeniden başlayınca koruma kendiliğinden açılır.
+    private DateTimeOffset? _pausedUntil;
+    private bool _pausedUntilRestart;
+    private Timer? _resumeTimer;
+    private bool Paused => _pausedUntilRestart || (_pausedUntil is { } t && t > DateTimeOffset.Now);
     private readonly SemaphoreSlim _updateLock = new(1, 1);
     private readonly bool _elevated;
     private RealTimeMonitor? _monitor;
@@ -98,7 +103,10 @@ public sealed class ProtectionEngine : IAsyncDisposable
             _guard?.Dispose();
             _guard = null;
 
-            if (_settings.RealTimeEnabled)
+            if (Paused)
+                _log.LogWarning("Koruma duraklatıldı ({Until}): gerçek zamanlı koruma ve süreç koruması kapalı.",
+                    _pausedUntilRestart ? "yeniden başlatılana kadar" : _pausedUntil!.Value.LocalDateTime.ToString("HH:mm"));
+            else if (_settings.RealTimeEnabled)
             {
                 _monitor = new RealTimeMonitor(Holder, Handler, _paths);
                 _monitor.Warning += m => _log.LogWarning("{Message}", m);
@@ -107,7 +115,8 @@ public sealed class ProtectionEngine : IAsyncDisposable
             }
             else _log.LogWarning("Gerçek zamanlı koruma ayarlardan kapatılmış.");
 
-            if (_settings.ProcessGuardEnabled)
+            if (Paused) { }
+            else if (_settings.ProcessGuardEnabled)
             {
                 _guard = new ProcessGuard(Holder, Handler);
                 _guard.Warning += m => _log.LogWarning("{Message}", m);
@@ -223,6 +232,7 @@ public sealed class ProtectionEngine : IAsyncDisposable
         var err = DefenderControl.SetRealTime(false);
         if (err is null)
         {
+            if (_defenderError is not null) _log.LogInformation("Microsoft Defender gerçek zamanlı koruması kapatıldı (önceki deneme başarısızdı).");
             if (!File.Exists(DefenderStatePath))
             {
                 File.WriteAllText(DefenderStatePath, DateTimeOffset.Now.ToString("O"));
@@ -308,7 +318,8 @@ public sealed class ProtectionEngine : IAsyncDisposable
             _deep?.RuleFiles ?? 0,
             _appControl is { Enabled: true } ac ? ac.Base!.Mode : "Kapalı", _appControl?.ApprovedCount ?? 0,
             _appControl?.LastDeploy, _appControl?.LastError,
-            _settings.DisableDefender || File.Exists(DefenderStatePath) ? DefenderControl.GetStatus().Text : "", _defenderError);
+            _settings.DisableDefender || File.Exists(DefenderStatePath) ? DefenderControl.GetStatus().Text : "", _defenderError,
+            _pausedUntilRestart ? null : Paused ? _pausedUntil : null, _pausedUntilRestart);
     }
 
     private int SafeQuarantineCount()
@@ -382,6 +393,30 @@ public sealed class ProtectionEngine : IAsyncDisposable
                     return IpcResponse.Success(await Handler.HandleAsync(result, req.Arg("source") ?? "Elle tarama", ct));
                 }
 
+                case IpcCommands.ProtectionPause:
+                {
+                    // Korumayı kapatmak zararlı bir programın işine yarar: yalnızca yönetici.
+                    if (!isAdmin) return IpcResponse.NeedsAdmin();
+                    if (!int.TryParse(req.Arg("minutes"), out var minutes) || minutes < 0 || minutes > 24 * 60)
+                        return IpcResponse.Fail("Süre 0 (yeniden başlatılana kadar) ile 1440 dakika arasında olmalı.");
+                    _resumeTimer?.Dispose();
+                    _resumeTimer = null;
+                    if (minutes == 0) { _pausedUntilRestart = true; _pausedUntil = null; }
+                    else
+                    {
+                        _pausedUntilRestart = false;
+                        _pausedUntil = DateTimeOffset.Now.AddMinutes(minutes);
+                        _resumeTimer = new Timer(_ => _ = ResumeAsync("süre doldu"), null, TimeSpan.FromMinutes(minutes), Timeout.InfiniteTimeSpan);
+                    }
+                    _log.LogWarning("Koruma duraklatıldı: {Duration}", minutes == 0 ? "bilgisayar yeniden başlatılana kadar" : $"{minutes} dakika");
+                    await ApplySettingsAsync();
+                    return IpcResponse.Success(GetStatus());
+                }
+
+                case IpcCommands.ProtectionResume:
+                    await ResumeAsync("kullanıcı sürdürdü");
+                    return IpcResponse.Success(GetStatus());
+
                 case IpcCommands.AllowAdd:
                 {
                     // Yanlış alarm veren bir dosyayı güvenli say: hiçbir motor onu tehdit saymaz. Korumayı zayıflatır: yalnızca yönetici.
@@ -417,7 +452,8 @@ public sealed class ProtectionEngine : IAsyncDisposable
                     var s = Settings.Load(_paths);
                     return IpcResponse.Success(new SettingsView(s.RealTimeEnabled, s.ProcessGuardEnabled, s.ThreatAction,
                         s.UpdateIntervalMinutes, s.WatchedFolders, Settings.DefaultWatchedFolders(),
-                        !string.IsNullOrEmpty(s.EffectiveAuthKey), DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode));
+                        !string.IsNullOrEmpty(s.EffectiveAuthKey), DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode,
+                        Exclusions: s.Exclusions));
                 }
 
                 case IpcCommands.ScanStart:
@@ -461,7 +497,21 @@ public sealed class ProtectionEngine : IAsyncDisposable
                     s.UpdateIntervalMinutes = view.UpdateIntervalMinutes <= 0 ? 0 : Math.Clamp(view.UpdateIntervalMinutes, 5, 24 * 60); // 0 = otomatik güncelleme kapalı
                     s.WatchedFolders = [.. view.WatchedFolders.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim())];
                     if (!string.IsNullOrWhiteSpace(view.NewAuthKey)) s.AbuseChAuthKey = view.NewAuthKey.Trim();
+                    var oldExclusions = s.Exclusions;
+                    if (view.Exclusions is { } ex)
+                    {
+                        var list = ex.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        if (list.FirstOrDefault(p => !Path.IsPathFullyQualified(p)) is { } rel) return IpcResponse.Fail($"Tam yol olmalı: {rel}");
+                        // Bütün bir sürücüyü (C:\) dışarıda bırakmak korumayı tamamen kapatır.
+                        if (list.FirstOrDefault(p => Path.GetPathRoot(p)?.TrimEnd('\\') == p.TrimEnd('\\')) is { } root) return IpcResponse.Fail($"Bütün bir sürücü tarama dışında bırakılamaz: {root}");
+                        s.Exclusions = list;
+                    }
                     s.Save(_paths);
+                    if (!oldExclusions.SequenceEqual(s.Exclusions, StringComparer.OrdinalIgnoreCase))
+                    {
+                        _log.LogWarning("Tarama dışında bırakılanlar değişti: {List}", s.Exclusions.Count == 0 ? "(yok)" : string.Join("; ", s.Exclusions));
+                        Holder.Reload();
+                    }
                     _log.LogWarning("Ayarlar değiştirildi: gerçek zamanlı={RT}, süreç={PG}, eylem={Action}",
                         s.RealTimeEnabled, s.ProcessGuardEnabled, s.ThreatAction);
                     await ApplySettingsAsync();
@@ -479,8 +529,21 @@ public sealed class ProtectionEngine : IAsyncDisposable
         }
     }
 
+    private async Task ResumeAsync(string why)
+    {
+        if (!Paused && _resumeTimer is null) return;
+        _resumeTimer?.Dispose();
+        _resumeTimer = null;
+        _pausedUntil = null;
+        _pausedUntilRestart = false;
+        _log.LogWarning("Koruma yeniden açıldı ({Why}).", why);
+        try { await ApplySettingsAsync(); }
+        catch (Exception ex) { _log.LogError(ex, "Koruma yeniden açılamadı."); }
+    }
+
     public async ValueTask DisposeAsync()
     {
+        _resumeTimer?.Dispose();
         _defenderTimer?.Dispose();
         // Servis duruyor: Defender'ı biz kapattıysak geri aç (cihaz korumasız kalmasın).
         if (File.Exists(DefenderStatePath)) RestoreDefender("DivineGuard durduruluyor");

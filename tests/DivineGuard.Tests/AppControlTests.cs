@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using DivineGuard.Core.AppControl;
@@ -193,7 +193,8 @@ public sealed class AppControlTests
         await m.DeployNowAsync(); // 3 > 2: arşiv yeniden kurulur, yeni boşalır
         Assert.Equal(["archive", "recent"], d.Order);
         Assert.Equal(3, m.ArchivedCount);
-        Assert.DoesNotContain("Hash=", d.Recent);
+        Assert.DoesNotContain("ID_ALLOW_H_", d.Recent);        // gerçek dosya kalmadı
+        Assert.Contains("ID_ALLOW_BOS_YER_TUTUCU", d.Recent); // yalnızca yer tutucu (Windows boş politikayı yüklemez)
     }
 
     [Fact]
@@ -274,12 +275,27 @@ public sealed class AppControlTests
     public async Task GeneratedPolicy_IsAcceptedByWindows()
     {
         using var env = new TempEnv();
-        // Boş "yeni" politikayı da kabul etmeli.
-        await AssertAccepted(env, AppControlPolicy.BuildSupplemental(BaseId, "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEF}", "10.0.0.1", []), "empty");
+        // Boş "yeni" politikayı da kabul etmeli. Windows kuralsız ek politikayı yüklemediği için (CiTool 0x80070032)
+        // boş politikada hiçbir dosyayla eşleşmeyen bir yer tutucu kural olmalı.
+        var empty = AppControlPolicy.BuildSupplemental(BaseId, "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEF}", "10.0.0.1", []);
+        Assert.Contains("ID_ALLOW_BOS_YER_TUTUCU", empty);
+        Assert.Contains(AppControlPolicy.PlaceholderHash, empty);
+        Assert.Contains("<FileRulesRef>", empty);
+        await AssertAccepted(env, empty, "empty");
         var files = Enumerable.Range(0, 3).Select(i =>
             new ApprovedFile(new string('A', 39) + i, new string('B', 63) + i, new string('c', 64), $@"C:\x\a&b<{i}>.exe", DateTimeOffset.Now)).ToList();
         await AssertAccepted(env, AppControlPolicy.BuildSupplemental(BaseId, "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}",
             AppControlPolicy.VersionFor(DateTimeOffset.Now), files), "full");
+    }
+
+    [Fact]
+    public void PolicyId_IsReadFromGeneratedXml()
+    {
+        using var env = new TempEnv();
+        var xml = Path.Combine(env.Root, "p.xml");
+        File.WriteAllText(xml, AppControlPolicy.BuildSupplemental(BaseId, "{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEF}", "10.0.0.1", []));
+        Assert.Equal("{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEF}", WindowsPolicyDeployer.ReadPolicyId(xml));
+        Assert.Null(WindowsPolicyDeployer.ReadPolicyId(Path.Combine(env.Root, "yok.xml")));
     }
 
     private static async Task AssertAccepted(TempEnv env, string policyXml, string name)

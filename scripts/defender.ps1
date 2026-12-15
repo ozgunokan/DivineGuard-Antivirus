@@ -25,6 +25,23 @@ $settingsPath = "$data\settings.json"
 $flag = "$data\defender-disabled.flag"
 $taskName = 'DivineGuard Defender Bekçisi'
 
+# "Virüs koruması kapalı" bildirimleri: Windows Güvenliği'nin ve Defender'ın kendi bildirimleri ilke (policy) ile
+# susturulur. Yalnızca DivineGuard'ın yazdığı değerler; -Enable ve kaldırma bunları siler.
+$notifyKeys = @(
+    @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications'; Name = 'DisableNotifications' },
+    @{ Path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration'; Name = 'Notification_Suppress' }
+)
+function Set-SecurityNotifications([bool]$hide) {
+    foreach ($k in $notifyKeys) {
+        if ($hide) {
+            New-Item -Path $k.Path -Force | Out-Null
+            Set-ItemProperty -Path $k.Path -Name $k.Name -Value 1 -Type DWord
+        } elseif (Test-Path $k.Path) {
+            Remove-ItemProperty -Path $k.Path -Name $k.Name -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 if (-not (Get-Service DivineGuard -ErrorAction SilentlyContinue)) { throw "Önce DivineGuard'ı kurun (scripts\install-service.ps1)." }
 
 function Set-DisableDefender([bool]$value) {
@@ -39,12 +56,13 @@ if ($Enable) {
     Set-DisableDefender $false
     Restart-Service DivineGuard   # servis ayarı görünce Defender'ı geri açar
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    Set-SecurityNotifications $false
     Start-Sleep 3
     if ((Get-MpComputerStatus).RealTimeProtectionEnabled -eq $false) { Set-MpPreference -DisableRealtimeMonitoring $false }
     Remove-Item $flag -ErrorAction SilentlyContinue
     $st = Get-MpComputerStatus
     Write-Host "Defender gerçek zamanlı koruması: $(if ($st.RealTimeProtectionEnabled) { 'AÇIK' } else { 'hâlâ kapalı (grup ilkesi kapatıyor olabilir)' })"
-    Write-Host "Bekçi görev kaldırıldı. Kurcalama Korumasını Windows Güvenliği'nden tekrar açabilirsiniz."
+    Write-Host "Bekçi görev kaldırıldı, Windows Güvenliği bildirimleri yeniden açıldı. Kurcalama Korumasını Windows Güvenliği'nden tekrar açabilirsiniz."
     return
 }
 
@@ -63,7 +81,9 @@ Bu bilgisayarda şu değişiklikler yapılacak:
   - DivineGuard çalışırken Microsoft Defender'ın gerçek zamanlı koruması kapatılır (servis durunca geri açılır).
   - '$taskName' zamanlanmış görevi kurulur (SYSTEM): DivineGuard çalışmıyorsa Defender'ı açılışta ve
     5 dakikada bir kontrol edip geri açar.
-  - Windows Güvenliği "virüs koruması kapalı" uyarısı gösterebilir.
+  - Windows Güvenliği'nin ve Defender'ın bildirimleri kapatılır ("virüs koruması kapalı" uyarısı tekrar tekrar
+    gelmesin). Uyarı: Windows Güvenliği'nin diğer bildirimleri de (ör. güvenlik duvarı kapalı) gösterilmez;
+    DivineGuard'ın kendi bildirimleri etkilenmez.
 Geri almak için: scripts\defender.ps1 -Enable
 "@
 if (-not $Yes -and (Read-Host "Devam edilsin mi? (E/H)") -notmatch '^(e|evet|y|yes)$') { Write-Host "İptal edildi; hiçbir şey değiştirilmedi."; return }
@@ -80,6 +100,8 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force | Out-Null
 Write-Host "Bekçi görev kuruldu."
+Set-SecurityNotifications $true
+Write-Host "Windows Güvenliği bildirimleri kapatıldı (oturumu kapatıp açınca ya da yeniden başlatınca tamamen geçerli olur)."
 
 Set-DisableDefender $true
 Restart-Service DivineGuard

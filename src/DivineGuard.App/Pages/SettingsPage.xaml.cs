@@ -32,7 +32,8 @@ public partial class SettingsPage : UserControl, IPage
             // Servis yoksa ayarları dosyadan göster (kaydetmek servis gerektirir).
             var s = Settings.Load(_state.Paths);
             _loaded = new SettingsView(s.RealTimeEnabled, s.ProcessGuardEnabled, s.ThreatAction, s.UpdateIntervalMinutes,
-                s.WatchedFolders, Settings.DefaultWatchedFolders(), !string.IsNullOrEmpty(s.EffectiveAuthKey), DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode);
+                s.WatchedFolders, Settings.DefaultWatchedFolders(), !string.IsNullOrEmpty(s.EffectiveAuthKey), DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode,
+                Exclusions: s.Exclusions);
         }
         if (_loaded is null) return;
 
@@ -45,6 +46,7 @@ public partial class SettingsPage : UserControl, IPage
         ActionReport.IsChecked = _loaded.ThreatAction == ThreatAction.ReportOnly;
         Folders.Text = string.Join(Environment.NewLine, _loaded.WatchedFolders);
         DefaultFolders.Text = string.Join(Environment.NewLine, _loaded.DefaultWatchedFolders);
+        Exclusions.Text = string.Join(Environment.NewLine, _loaded.Exclusions ?? []);
         Interval.Text = _loaded.UpdateIntervalMinutes.ToString();
         AuthKey.Password = "";
         KeyLabel.Text = _loaded.HasAuthKey ? "AUTH-KEY (KAYITLI — DEĞİŞTİRMEK İÇİN YENİSİNİ YAZIN)" : "AUTH-KEY (YOK)";
@@ -78,6 +80,13 @@ public partial class SettingsPage : UserControl, IPage
             Result("Bu klasörler bulunamadı: " + string.Join(", ", missing), "Bad");
             return;
         }
+        var exclusions = Exclusions.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        var bad = exclusions.Where(p => !System.IO.Path.IsPathFullyQualified(p)).ToList();
+        if (bad.Count > 0)
+        {
+            Result("Tarama dışı yollar tam yol olmalı (ör. D:\\Oyunlar): " + string.Join(", ", bad), "Bad");
+            return;
+        }
         if (RealTime.IsChecked != true && _loaded.RealTimeEnabled)
         {
             var ok = MessageBox.Show(Window.GetWindow(this)!,
@@ -95,6 +104,7 @@ public partial class SettingsPage : UserControl, IPage
             ThreatAction = ActionReport.IsChecked == true ? ThreatAction.ReportOnly : ThreatAction.Quarantine,
             UpdateIntervalMinutes = minutes,
             WatchedFolders = folders,
+            Exclusions = exclusions,
             NewAuthKey = string.IsNullOrWhiteSpace(AuthKey.Password) ? null : AuthKey.Password.Trim(),
         };
 
@@ -118,6 +128,27 @@ public partial class SettingsPage : UserControl, IPage
     {
         SaveResult.Text = text;
         SaveResult.Foreground = (Brush)FindResource(color);
+    }
+
+    private void AddExcluded(string path)
+    {
+        var lines = Exclusions.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        if (lines.Contains(path, StringComparer.OrdinalIgnoreCase)) return;
+        lines.Add(path);
+        Exclusions.Text = string.Join(Environment.NewLine, lines);
+        Result("Eklendi; uygulamak için \"Kaydet ve uygula\".", "Muted");
+    }
+
+    private void AddExcludedFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var d = new Microsoft.Win32.OpenFolderDialog { Title = "Tarama dışında bırakılacak klasör" };
+        if (d.ShowDialog(Window.GetWindow(this)) == true) AddExcluded(d.FolderName);
+    }
+
+    private void AddExcludedFile_Click(object sender, RoutedEventArgs e)
+    {
+        var d = new Microsoft.Win32.OpenFileDialog { Title = "Tarama dışında bırakılacak dosya", CheckFileExists = true };
+        if (d.ShowDialog(Window.GetWindow(this)) == true) AddExcluded(d.FileName);
     }
 
     private void GetKey_Click(object sender, RoutedEventArgs e) =>

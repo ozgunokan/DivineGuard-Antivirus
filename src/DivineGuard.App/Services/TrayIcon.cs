@@ -15,6 +15,7 @@ public sealed class TrayIcon : IDisposable
     private readonly System.Drawing.Icon _ok, _warn, _alert;
     private readonly AppState _state;
     private string _level = "";
+    private readonly Forms.ToolStripMenuItem _pauseMenu, _resumeItem;
 
     public TrayIcon(AppState state, Action open, Action quickScan, Action update, Action exit)
     {
@@ -27,6 +28,15 @@ public sealed class TrayIcon : IDisposable
         menu.Items.Add("DivineGuard'ı aç", null, (_, _) => open());
         menu.Items.Add("Hızlı tarama", null, (_, _) => quickScan());
         menu.Items.Add("Virüs veritabanını güncelle", null, (_, _) => update());
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        // Korumayı duraklat: yönetici onayı ister (zararlı bir program korumayı kapatamasın).
+        _pauseMenu = new Forms.ToolStripMenuItem("Korumayı duraklat");
+        _pauseMenu.DropDownItems.Add("15 dakika", null, async (_, _) => await PauseAsync(15));
+        _pauseMenu.DropDownItems.Add("1 saat", null, async (_, _) => await PauseAsync(60));
+        _pauseMenu.DropDownItems.Add("Bilgisayar yeniden başlatılana kadar", null, async (_, _) => await PauseAsync(0));
+        _resumeItem = new Forms.ToolStripMenuItem("Korumayı sürdür", null, async (_, _) => await ResumeAsync()) { Visible = false };
+        menu.Items.Add(_pauseMenu);
+        menu.Items.Add(_resumeItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Arayüzden çık (koruma devam eder)", null, (_, _) => exit());
 
@@ -64,6 +74,7 @@ public sealed class TrayIcon : IDisposable
         var (level, text) = s switch
         {
             null => ("alert", "DivineGuard — koruma servisi çalışmıyor"),
+            { Paused: true } => ("warn", $"DivineGuard — koruma duraklatıldı ({s.PauseText})"),
             { RealTimeActive: false } => ("warn", "DivineGuard — gerçek zamanlı koruma kapalı"),
             { Signatures: 0 } => ("warn", "DivineGuard — virüs veritabanı boş, güncelleme gerekli"),
             _ => ("ok", $"DivineGuard — korunuyorsunuz\n{s.Signatures:N0} imza"),
@@ -74,6 +85,29 @@ public sealed class TrayIcon : IDisposable
             _icon.Icon = level switch { "ok" => _ok, "warn" => _warn, _ => _alert };
         }
         _icon.Text = text.Length > 127 ? text[..127] : text; // Windows sınırı
+        bool paused = s?.Paused == true;
+        _pauseMenu.Visible = s is not null && !paused;
+        _resumeItem.Visible = paused;
+    }
+
+    private async Task PauseAsync(int minutes)
+    {
+        var r = await Elevation.SendAsAdminAsync(_state.Client, Core.Ipc.IpcCommands.ProtectionPause,
+            new() { ["minutes"] = minutes.ToString() });
+        await _state.RefreshAsync();
+        if (!r.Ok) { Notify("Koruma duraklatılamadı", r.Error ?? "Bilinmeyen hata.", Forms.ToolTipIcon.Error); return; }
+        Notify("Koruma duraklatıldı",
+            (minutes == 0 ? "Bilgisayar yeniden başlatılana kadar" : $"{_state.Status?.PauseText ?? $"{minutes} dakika"}") +
+            " yeni dosyalar ve başlayan programlar taranmıyor. Sağ tık → \"Korumayı sürdür\" ile hemen açabilirsiniz.",
+            Forms.ToolTipIcon.Warning);
+    }
+
+    private async Task ResumeAsync()
+    {
+        var r = await _state.Client.SendAsync(Core.Ipc.IpcCommands.ProtectionResume);
+        await _state.RefreshAsync();
+        if (r.Ok) Notify("Koruma yeniden açık", "Gerçek zamanlı koruma ve süreç koruması çalışıyor.");
+        else Notify("Koruma açılamadı", r.Error ?? "Bilinmeyen hata.", Forms.ToolTipIcon.Error);
     }
 
     private void OnDetection(DetectionEvent e)

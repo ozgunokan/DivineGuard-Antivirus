@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -19,7 +19,7 @@ namespace DivineGuard.App.Services;
 public static partial class Elevation
 {
     public const string HelperArg = "--elevated-request";
-    private static readonly string[] AllowedCommands = [IpcCommands.SettingsSet, IpcCommands.QuarantineRestore];
+    private static readonly string[] AllowedCommands = [IpcCommands.SettingsSet, IpcCommands.QuarantineRestore, IpcCommands.ProtectionPause];
 
     public static bool IsElevated
     {

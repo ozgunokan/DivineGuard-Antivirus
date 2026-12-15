@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Kurulum programı (DivineGuard-Kurulum.exe). Windows 10/11'de hazır gelen .NET Framework 4.8 ile çalışır, yani
+    bilgisayarda hiçbir şey kurulu olmasa da açılır. Sürüm paketini (build-package.ps1 çıktısı, zip) içine gömer:
+      dotnet build src/DivineGuard.Setup -c Release -p:PayloadZip=<paket.zip>
+    Paket verilmezse derlenir ama kurulum yapamaz (CI derleme denetimi için).
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>DivineGuard-Kurulum</AssemblyName>
+    <RootNamespace>DivineGuard.Setup</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\DivineGuard.App\Assets\divineguard.ico</ApplicationIcon>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Management" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(PayloadZip)' != ''">
+    <EmbeddedResource Include="$(PayloadZip)" LogicalName="payload.zip" />
+  </ItemGroup>
+
+</Project>

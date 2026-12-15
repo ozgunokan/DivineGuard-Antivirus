@@ -1,4 +1,4 @@
-using System.Management;
+﻿using System.Management;
 using System.Runtime.InteropServices;
 
 namespace DivineGuard.Core.Defender;
@@ -69,11 +69,12 @@ public static class DefenderControl
             return $"Defender ayarı değiştirilemedi: {ex.Message}";
         }
         // Windows çağrıyı "başarılı" döndürüp yok sayabilir (ör. Kurcalama Koruması); gerçekten değişti mi bak.
-        for (int i = 0; i < 10; i++)
+        // Bilgisayar açılırken Defender ayarı birkaç saniye geç uygular; 10 saniyeye kadar bekle.
+        for (int i = 0; i < 20; i++)
         {
             var now = GetStatus();
             if (now.Available && now.RealTimeEnabled == enabled) return null;
-            Thread.Sleep(300);
+            Thread.Sleep(500);
         }
         return "Defender ayarı değişmedi (Windows isteği yok saydı; Kurcalama Koruması veya grup ilkesi engelliyor olabilir).";
     }

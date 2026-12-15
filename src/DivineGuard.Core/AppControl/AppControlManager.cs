@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json;
 
 namespace DivineGuard.Core.AppControl;
@@ -293,8 +293,33 @@ public sealed class WindowsPolicyDeployer : IPolicyDeployer
             .ConfigureAwait(false);
         if (convert.Code != 0) return "Politika dönüştürülemedi: " + convert.Output.Trim();
 
-        var update = await RunAsync(Path.Combine(Sys32, "CiTool.exe"), ["--update-policy", binaryPath, "-json"], ct).ConfigureAwait(false);
-        return ParseCiToolResult(update.Code, update.Output);
+        var ciTool = Path.Combine(Sys32, "CiTool.exe");
+        var update = await RunAsync(ciTool, ["--update-policy", binaryPath, "-json"], ct).ConfigureAwait(false);
+        var error = ParseCiToolResult(update.Code, update.Output);
+        if (error is null || !RecoverableErrors.Any(error.Contains) || ReadPolicyId(xmlPath) is not { } id) return error;
+
+        // Windows bazı durumlarda güncellemeyi içerikten bağımsız reddeder; politikayı kaldırıp yeniden kurmak düzeltir:
+        //  - 0x80070032 "desteklenmiyor": bellekteki politika diskteki kopyasıyla uyuşmuyor (ör. güncelleme yarıda kesilmiş).
+        //  - 0x800711C7: etkin politikanın sürümü bizimkinden yüksek (başka bir araçla kurulmuş ya da saat geri alınmış).
+        // Arada geçen birkaç yüz milisaniyede yalnızca bu ek politikanın onayları geçerli değildir.
+        var remove = await RunAsync(ciTool, ["--remove-policy", id, "-json"], ct).ConfigureAwait(false);
+        if (ParseCiToolResult(remove.Code, remove.Output) is { } removeError && !removeError.Contains("0x80070002"))
+            return $"{error}; kaldırıp yeniden kurma da başarısız: {removeError}";
+        update = await RunAsync(ciTool, ["--update-policy", binaryPath, "-json"], ct).ConfigureAwait(false);
+        return ParseCiToolResult(update.Code, update.Output) is { } again ? $"{error}; kaldırılıp yeniden kuruldu ama yine başarısız: {again}" : null;
+    }
+
+    private static readonly string[] RecoverableErrors = ["0x80070032", "0x800711C7"];
+
+    /// <summary>Politika XML'indeki PolicyID ("{...}").</summary>
+    internal static string? ReadPolicyId(string xmlPath)
+    {
+        try
+        {
+            var doc = System.Xml.Linq.XDocument.Load(xmlPath);
+            return doc.Root?.Element(System.Xml.Linq.XName.Get("PolicyID", "urn:schemas-microsoft-com:sipolicy"))?.Value;
+        }
+        catch (Exception ex) when (ex is IOException or System.Xml.XmlException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>CiTool -json çıktısındaki OperationResult 0 ise başarı (null), değilse açıklama.</summary>
@@ -324,9 +349,12 @@ public sealed class WindowsPolicyDeployer : IPolicyDeployer
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(2));
         try { await p.WaitForExitAsync(timeout.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
+            // Servis dururken de alt süreç öldürülür: yoksa politika dosyasını açık tutar ve servisin yeni
+            // örneği aynı dosyaya yazamaz ("başka bir işlem tarafından kullanılıyor").
             try { p.Kill(true); } catch (InvalidOperationException) { }
+            if (ct.IsCancellationRequested) throw;
             return (-1, $"{Path.GetFileName(exe)} 2 dakikada bitmedi.");
         }
         return (p.ExitCode, await outTask.ConfigureAwait(false) + await errTask.ConfigureAwait(false));

@@ -139,6 +139,7 @@ public sealed partial class ProcessGuard : IDisposable
 
         var stamp = (fi.Length, fi.LastWriteTimeUtc);
         if (_cleanCache.TryGetValue(exe, out var prev) && prev == stamp) return null;
+        if (_scanner.Current.IsUserExcluded(exe)) return null; // tarama dışında bırakılmış
 
         var result = _scanner.Current.ScanFile(exe);
         if (result.IsSuspicious)

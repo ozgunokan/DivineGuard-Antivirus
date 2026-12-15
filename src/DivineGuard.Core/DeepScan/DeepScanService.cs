@@ -125,7 +125,13 @@ public sealed class DeepScanService : IAsyncDisposable
                 {
                     nextUpdate = DateTimeOffset.Now + UpdateInterval;
                     var err = await RunUpdaterAsync(ct);
-                    if (err is not null) _log("Derin tarama imza güncellemesi başarısız: " + err);
+                    if (err is not null)
+                    {
+                        // Geçici hatalarda (sunucu yoğun; eski veritabanı dosyası kısa süre kilitli, ör. kurulum sırasında
+                        // Defender açılıp kapanırken onu tarıyor) 4 saat beklemek yerine 20 dakika sonra tekrar dene.
+                        nextUpdate = DateTimeOffset.Now + TimeSpan.FromMinutes(20);
+                        _log("Derin tarama imza güncellemesi başarısız (20 dk sonra tekrar denenecek): " + err);
+                    }
                 }
                 // Yeni imzalar indiyse ya da kural klasörüne dosya eklenip çıkarıldıysa yeniden yükle.
                 if (Stamp() != _loadedStamp) await LoadAsync("imzalar veya kurallar değişti");

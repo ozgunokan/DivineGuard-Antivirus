@@ -40,7 +40,11 @@ if (Test-Path "$env:ProgramData\DivineGuard\defender-disabled.flag") {
     Write-Host "Microsoft Defender gerçek zamanlı koruması geri açıldı."
 }
 Unregister-ScheduledTask -TaskName 'DivineGuard Defender Bekçisi' -Confirm:$false -ErrorAction SilentlyContinue
+# defender.ps1 -Disable'ın kapattığı Windows Güvenliği bildirimlerini geri aç.
+Remove-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications' -Name DisableNotifications -ErrorAction SilentlyContinue
+Remove-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration' -Name Notification_Suppress -ErrorAction SilentlyContinue
 Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'DivineGuard' -ErrorAction SilentlyContinue
+Remove-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\DivineGuard' -Recurse -ErrorAction SilentlyContinue
 Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\DivineGuard.lnk", "$env:PUBLIC\Desktop\DivineGuard.lnk" -ErrorAction SilentlyContinue
 if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir; Write-Host "Program dosyaları silindi." }
 if ($RemoveData) {

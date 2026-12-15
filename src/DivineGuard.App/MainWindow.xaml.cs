@@ -79,7 +79,7 @@ public partial class MainWindow : Window
         }
         bool ok = s.RealTimeActive && s.Signatures > 0;
         StatusDot.Fill = (System.Windows.Media.Brush)FindResource(ok ? "Good" : "Warn");
-        StatusText.Text = ok ? "Koruma etkin" : "Dikkat gerekiyor";
+        StatusText.Text = s.Paused ? "Koruma duraklatıldı" : ok ? "Koruma etkin" : "Dikkat gerekiyor";
         VersionText.Text = $"Sürüm {s.Version}";
     }
 }

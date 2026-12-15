@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Xml;
 
 namespace DivineGuard.Core.AppControl;
@@ -28,6 +28,10 @@ public static class AppControlPolicy
         var u = now.ToUniversalTime();
         return $"10.{u.Year % 100}.{u.DayOfYear}.{(int)u.TimeOfDay.TotalSeconds / 2}";
     }
+
+    /// <summary>Hiçbir programın Authenticode özeti olamayacak sabit bir değer (bir metnin SHA-256'sı).</summary>
+    internal static readonly string PlaceholderHash =
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("DivineGuard: bos ek politika yer tutucusu")));
 
     public static string BuildSupplemental(string basePolicyId, string policyId, string version, IReadOnlyCollection<ApprovedFile> files)
     {
@@ -61,6 +65,10 @@ public static class AppControlPolicy
                 WriteAllow(w, ns, $"ID_ALLOW_H_{n}_1", $"{name} Hash Sha1", f.Sha1, ids);
                 WriteAllow(w, ns, $"ID_ALLOW_H_{n}_2", $"{name} Hash Sha256", f.Sha256, ids);
             }
+            // "Son eklenenler" arşive aktarılınca boş kalır. Kuralsız ek politika riskli bir uç durum olduğundan, hiçbir
+            // gerçek dosyayla eşleşmeyen bir yer tutucu kural yazılır.
+            if (files.Count == 0)
+                WriteAllow(w, ns, "ID_ALLOW_BOS_YER_TUTUCU", "Bos politika yer tutucusu", PlaceholderHash, ids);
             w.WriteEndElement();
             w.WriteElementString("Signers", ns, null);
 

@@ -88,6 +88,13 @@ public partial class HomePage : UserControl, IPage
             HeroSub.Text = "DivineGuard koruma servisi çalışmıyor. Servisi kurun veya başlatın.";
             ShowBanner("Koruma servisi çalışmıyor. Kurulum betiğiyle servisi kurun veya Hizmetler'den başlatın.", null, null);
         }
+        else if (s.Paused)
+        {
+            level = "warn";
+            HeroTitle.Text = "Koruma duraklatıldı";
+            HeroSub.Text = $"Koruma {s.PauseText} duraklatıldı. Yeni dosyalar ve başlayan programlar taranmıyor.";
+            ShowBanner($"Koruma {s.PauseText} duraklatıldı.", "Şimdi sürdür", "resume");
+        }
         else if (!s.RealTimeActive)
         {
             level = "warn";
@@ -185,8 +192,14 @@ public partial class HomePage : UserControl, IPage
         NoRecent.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void BannerButton_Click(object sender, RoutedEventArgs e)
+    private async void BannerButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_bannerTarget == "resume")
+        {
+            await _state.Client.SendAsync(IpcCommands.ProtectionResume);
+            await _state.RefreshAsync();
+            return;
+        }
         if (_bannerTarget is not null) _navigate(_bannerTarget);
     }
 

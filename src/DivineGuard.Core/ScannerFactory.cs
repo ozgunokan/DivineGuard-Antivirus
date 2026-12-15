@@ -25,6 +25,8 @@ public static class ScannerFactory
             // Karantina klasörü asla taranmaz, yoksa her taramada aynı dosyalar tekrar bulunur.
             ExcludedDirectories = [.. options.ExcludedDirectories, paths.QuarantineDir],
             AllowList = options.AllowList ?? new AllowList(paths.AllowList),
+            UserExclusions = options.UserExclusions.Count > 0 ? options.UserExclusions : Try(() => Settings.Load(paths).Exclusions, [], paths.Settings, warn),
+            SoftHeuristics = options.SoftHeuristics,
         };
         // Sıra önemli: ucuz ve kesin motorlar önce. Derin tarama en pahalısı (dosyanın tamamına bakar).
         List<IScanEngine> engines = [new EicarEngine(), new HashEngine(bulk, named: named)];

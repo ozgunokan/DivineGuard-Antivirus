@@ -82,7 +82,16 @@ Kurulum hangi değişiklikleri yapacağını listeler ve onay ister.
 
 ## Kurulum
 
-Yönetici PowerShell'de:
+**Kolay yol:** `DivineGuard-Kurulum-<sürüm>.exe` dosyasını çalıştırın (yönetici izni ister). Kurulum programı:
+- Kurcalama Korumasını denetler. Açıksa devam etmez; nasıl kapatılacağını anlatır ve "Kontrol et" ile tekrar bakar.
+- .NET 10 Masaüstü Çalışma Zamanı yoksa Microsoft'tan indirir, Microsoft imzasını doğrulayıp kurar.
+- DivineGuard'ı kurar, tarama motorunu indirir, App Control'ü denetim modunda açar (zaten açıksa dokunmaz) ve Defender'ı kapatır.
+- Günlüğü `%TEMP%\DivineGuard-Kurulum.log` dosyasına yazar.
+- Başarılı kurulumdan sonra bilgisayarı yeniden başlatır (Windows Güvenliği bildirimlerinin susması için gerekli). Arayüz kurulumdan hemen sonra açılmaz, yeniden başlatınca tepsiden başlar. "Yeniden başlat" düğmesi önce onay ister; pencere kapatılırsa Windows 10 dakika sonra uyarıyla yeniden başlatır (`shutdown /a` iptal eder).
+
+Kurulum dosyası imzasız olduğu için Windows "Bilinmeyen yayımcı" uyarısı gösterir: "Ek bilgi" → "Yine de çalıştır". Kurulum programını üretmek: `scripts\build-package.ps1 -Version <sürüm>` (çıktı: `artifacts\setup`).
+
+**Betikle:** yönetici PowerShell'de
 
 ```powershell
 C:\antiv\scripts\install-service.ps1
@@ -94,7 +103,7 @@ Kurulum:
 - Arayüzü Windows açılışında sistem tepsisinde başlatır; Başlat menüsüne ve masaüstüne kısayol ekler.
 - `C:\ProgramData\DivineGuard` klasöründe yazma iznini yalnızca SYSTEM'e ve Yöneticilere verir. Böylece kullanıcı hesabında çalışan bir zararlı ayarları değiştirip korumayı kapatamaz. Karantina klasörünü kullanıcılar okuyamaz bile.
 
-Kaldırmak için `scripts\uninstall-service.ps1` (verileri de silmek için `-RemoveData`).
+Kaldırmak için Ayarlar → Uygulamalar → DivineGuard Antivirüs → Kaldır, ya da `C:\Program Files\DivineGuard\scripts\uninstall-service.ps1` (verileri de silmek için `-RemoveData`).
 
 ## Arayüz
 
@@ -161,7 +170,15 @@ Bir programın çalışmadan önce durdurulması normalde imzalı bir çekirdek 
 İki antivirüs aynı dosyayı taramasın diye `scripts\defender.ps1 -Disable`, DivineGuard çalışırken Defender'ın gerçek zamanlı korumasını kapatır; servis durunca geri açılır. Bir bekçi görev, DivineGuard çalışmıyorsa Defender'ı 5 dakika içinde ve her açılışta geri açar. Geri almak: `-Enable`.
 
 - Windows, **Kurcalama Koruması** açıkken hiçbir programın Defender'ı kapatmasına izin vermez. Her cihazda bir kez elle kapatılmalıdır: Windows Güvenliği → Virüs ve tehdit koruması → Ayarları yönet.
-- Windows Güvenliği "virüs koruması kapalı" uyarısı gösterir: DivineGuard'ın Windows'a antivirüs olarak kaydolması Microsoft'un ücretli MVI programını gerektirir.
+- Windows Güvenliği "virüs koruması kapalı" uyarısı verir, çünkü DivineGuard'ın Windows'a antivirüs olarak kaydolması Microsoft'un ücretli MVI programını gerektirir. Bu yüzden `-Disable`, Windows Güvenliği'nin ve Defender'ın bildirimlerini ilkeyle kapatır (`DisableNotifications`, `Notification_Suppress`); tam etkisi için oturumu kapatıp açın. Windows Güvenliği'nin diğer bildirimleri (ör. güvenlik duvarı) de gösterilmez. `-Enable` ve kaldırma bunları geri açar.
+
+### Korumayı duraklatma
+
+Saatin yanındaki DivineGuard simgesine sağ tıklayıp **Korumayı duraklat** → 15 dakika, 1 saat ya da bilgisayar yeniden başlatılana kadar. Yönetici onayı ister. Duraklatınca gerçek zamanlı koruma ve süreç koruması durur; App Control çalışmaya devam eder (engelleme modunda onaysız programlar yine çalışmaz, ama engellenen program taranıp onaylanabilir). Süre dolunca, servis ya da bilgisayar yeniden başlayınca koruma kendiliğinden açılır; hemen açmak için **Korumayı sürdür**. Komut satırı: `divineguard pause <dakika|0>`, `divineguard resume`.
+
+### Tarama dışında bırakma
+
+Ayarlar → **Tarama dışında bırakılanlar**: klasör ya da dosya ekleyin. Bu yollar hiçbir taramada okunmaz, temiz sayılır ve içlerindeki programlar App Control'de onaylanır. Yalnızca yönetici değiştirebilir; bütün bir sürücü (`C:\`) eklenemez. Komut satırı (birden çok bilgisayara betikle dağıtmak için): `divineguard exclude list`, `divineguard exclude add <yol...>`, `divineguard exclude remove <yol...>`.
 
 ## İmzalar
 

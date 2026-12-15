@@ -4,6 +4,7 @@
     <Project Path="src/DivineGuard.Cli/DivineGuard.Cli.csproj" />
     <Project Path="src/DivineGuard.Core/DivineGuard.Core.csproj" />
     <Project Path="src/DivineGuard.Service/DivineGuard.Service.csproj" />
+    <Project Path="src/DivineGuard.Setup/DivineGuard.Setup.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/DivineGuard.Tests/DivineGuard.Tests.csproj" />

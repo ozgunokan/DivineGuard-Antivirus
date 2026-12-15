@@ -23,6 +23,9 @@ try
         "history" => History(),
         "appcontrol" => await AppControl(args.Skip(1).ToArray()),
         "allow" => await Allow(args.Skip(1).ToArray()),
+        "pause" => await Pause(args.Skip(1).ToArray()),
+        "exclude" => await Exclude(args.Skip(1).ToArray()),
+        "resume" => await Resume(),
         _ => Help(),
     };
 }
@@ -70,6 +73,10 @@ int Help()
           divineguard quarantine delete <id>        Karantinadaki dosyayı kalıcı olarak siler.
           divineguard history                       Son tespitleri gösterir.
           divineguard allow <dosya...>              Yanlış alarm veren dosyaları izin listesine ekler (yönetici).
+          divineguard exclude list | add <yol...> | remove <yol...>
+                                                    Tarama dışında bırakılan klasör ve dosyalar (ekle/çıkar: yönetici).
+          divineguard pause <dakika|0>              Korumayı duraklatır; 0 = bilgisayar yeniden başlatılana kadar (yönetici).
+          divineguard resume                        Duraklatılan korumayı hemen açar.
           divineguard appcontrol status             App Control (bilinmeyen programları engelleme) ve Defender durumu.
           divineguard appcontrol inventory [klasör...]
                                                     Kurulu programları servis aracılığıyla tarar; temiz olanlar
@@ -518,4 +525,53 @@ async Task<int> Allow(string[] a)
         else failed++;
     }
     return failed > 0 ? 2 : 0;
+}
+
+async Task<int> Pause(string[] a)
+{
+    if (a.Length != 1 || !int.TryParse(a[0], out var minutes) || minutes < 0 || minutes > 1440)
+    { Error("Kullanım: divineguard pause <dakika (1-1440) | 0 = yeniden başlatılana kadar>"); return 2; }
+    if (await ServiceAsync() is not { } svc) { Error("Koruma servisi çalışmıyor."); return 2; }
+    var r = await svc.SendAsync(IpcCommands.ProtectionPause, new() { ["minutes"] = minutes.ToString() });
+    if (!Report(r)) return 2;
+    Write(ConsoleColor.Yellow, $"Koruma duraklatıldı: {r.As<ServiceStatus>()?.PauseText}. Açmak için: divineguard resume\n");
+    return 0;
+}
+
+async Task<int> Resume()
+{
+    if (await ServiceAsync() is not { } svc) { Error("Koruma servisi çalışmıyor."); return 2; }
+    if (!Report(await svc.SendAsync(IpcCommands.ProtectionResume))) return 2;
+    Write(ConsoleColor.Green, "Koruma yeniden açık.\n");
+    return 0;
+}
+
+async Task<int> Exclude(string[] a)
+{
+    var sub = a.FirstOrDefault()?.ToLowerInvariant();
+    if (sub is not ("list" or "add" or "remove") || (sub != "list" && a.Length < 2))
+    { Error("Kullanım: divineguard exclude list | add <yol...> | remove <yol...>"); return 2; }
+    if (await ServiceAsync() is not { } svc) { Error("Koruma servisi çalışmıyor."); return 2; }
+    var got = await svc.SendAsync(IpcCommands.SettingsGet);
+    if (!Report(got) || got.As<SettingsView>() is not { } view) return 2;
+    var list = view.Exclusions ?? [];
+    if (sub == "list")
+    {
+        if (list.Count == 0) Console.WriteLine("Tarama dışında bırakılan yol yok.");
+        foreach (var p in list) Console.WriteLine($"  {p}{(Directory.Exists(p) ? "\\ (klasör)" : File.Exists(p) ? " (dosya)" : " (bulunamadı)")}");
+        return 0;
+    }
+    var paths = a.Skip(1).Select(p => Path.GetFullPath(p).TrimEnd('\\')).ToList();
+    var updated = sub == "add"
+        ? list.Concat(paths.Where(p => !list.Contains(p, StringComparer.OrdinalIgnoreCase))).ToList()
+        : list.Where(p => !paths.Contains(p.TrimEnd('\\'), StringComparer.OrdinalIgnoreCase)).ToList();
+    if (sub == "add" && paths.FirstOrDefault(p => !Directory.Exists(p) && !File.Exists(p)) is { } missing)
+        Write(ConsoleColor.DarkYellow, $"Uyarı: {missing} şu an yok; oluşturulunca klasör olarak dışarıda kalır.\n");
+    if (updated.Count == list.Count && sub == "remove") { Error("Listede böyle bir yol yok."); return 2; }
+    var r = await svc.SendAsync(IpcCommands.SettingsSet,
+        new() { ["settings"] = System.Text.Json.JsonSerializer.Serialize(view with { Exclusions = updated }, IpcJson.Options) });
+    if (!Report(r)) return 2;
+    Write(ConsoleColor.Green, sub == "add" ? "Tarama dışında bırakıldı:\n" : "Yeniden taranacak:\n");
+    foreach (var p in paths) Console.WriteLine($"  {p}");
+    return 0;
 }

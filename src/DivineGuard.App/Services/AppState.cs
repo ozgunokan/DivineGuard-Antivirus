@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows.Threading;
 using DivineGuard.Core;
 using DivineGuard.Core.Ipc;
@@ -16,6 +16,11 @@ public sealed class AppState
     private DateTimeOffset _lastSeenDetection = DateTimeOffset.MinValue;
     private bool _polling;
     private bool? _wasConnected;
+    private DateTimeOffset? _failingSince;
+    private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
+    /// <summary>Servis bu kadar süre üst üste yanıt vermezse "durdu" sayılır. Açılışta ya da imzalar yeniden yüklenirken
+    /// tek tük geciken yanıtlar yanlış alarm vermesin diye.</summary>
+    private static readonly TimeSpan DownAfter = TimeSpan.FromSeconds(20);
 
     public AppState()
     {
@@ -49,7 +54,18 @@ public sealed class AppState
         _polling = true;
         try
         {
-            Status = await Client.GetStatusAsync();
+            var status = await Client.GetStatusAsync();
+            if (status is null && Status is not null && ServiceIsRunning())
+            {
+                // Servis çalışıyor ama yanıtı gecikti: kısa süreliğine son bilinen durumu göstermeye devam et.
+                _failingSince ??= DateTimeOffset.Now;
+                if (DateTimeOffset.Now - _failingSince < DownAfter) return;
+            }
+            _failingSince = status is null ? _failingSince ?? DateTimeOffset.Now : null;
+            Status = status;
+            // Oturum açılışında arayüz servisten önce başlayabilir: ilk dakika içinde bağlanamamak "durdu" sayılmaz,
+            // ardından gelen bağlantı da "yeniden etkin" bildirimi vermez.
+            if (!Connected && _wasConnected is null && DateTimeOffset.Now - _startedAt < TimeSpan.FromMinutes(1)) { StatusChanged?.Invoke(); return; }
             if (_wasConnected != Connected)
             {
                 if (_wasConnected is not null) ConnectionChanged?.Invoke(Connected);
@@ -65,6 +81,14 @@ public sealed class AppState
             }
         }
         finally { _polling = false; }
+    }
+
+    /// <summary>Servis süreci hâlâ ayakta mı (yanıt gecikmesiyle gerçekten durmuş servisi ayırmak için).</summary>
+    private static bool ServiceIsRunning()
+    {
+        var procs = System.Diagnostics.Process.GetProcessesByName("DivineGuardService");
+        foreach (var p in procs) p.Dispose();
+        return procs.Length > 0;
     }
 
     private async Task CheckDetectionsAsync(bool announce)

@@ -36,6 +36,12 @@ public sealed class Settings
     /// <summary>İzlenecek klasörler. Boşsa varsayılanlar kullanılır (<see cref="DefaultWatchedFolders"/>).</summary>
     public List<string> WatchedFolders { get; set; } = [];
 
+    /// <summary>
+    /// Tarama dışında bırakılan klasörler ve dosyalar (tam yol). Bir klasör, altındaki her şeyi kapsar. Bu yollardaki
+    /// dosyalar taranmaz, temiz sayılır ve App Control'e onaylanır. Yalnızca yönetici değiştirebilir.
+    /// </summary>
+    public List<string> Exclusions { get; set; } = [];
+
     /// <summary>Tehdit bulununca ne yapılsın.</summary>
     public ThreatAction ThreatAction { get; set; } = ThreatAction.Quarantine;
 

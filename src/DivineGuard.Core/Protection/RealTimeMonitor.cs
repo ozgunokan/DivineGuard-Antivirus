@@ -173,7 +173,7 @@ public sealed class RealTimeMonitor : IDisposable
     {
         foreach (var ex in _excluded)
             if (path.StartsWith(ex, StringComparison.OrdinalIgnoreCase)) return true;
-        return false;
+        return _scanner.Current.IsUserExcluded(path); // kullanıcının tarama dışı bıraktıkları: hiç okunmaz
     }
 
     public async Task StopAsync()
