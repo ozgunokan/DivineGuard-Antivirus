@@ -14,8 +14,10 @@ namespace DivineGuard.App;
 /// </summary>
 public partial class App : Application
 {
-    private const string MutexName = "Local\\DivineGuard.App";
-    private const string ShowEventName = "Local\\DivineGuard.App.Show";
+    // Geliştirmede DIVINEGUARD_PIPE ile başka bir servise bağlanan arayüz, kurulu arayüzle "tek kopya" kilidini paylaşmaz.
+    private static readonly string Instance = DivineGuard.Core.Ipc.IpcJson.PipeName == "DivineGuard.Service" ? "" : "." + DivineGuard.Core.Ipc.IpcJson.PipeName;
+    private static readonly string MutexName = "Local\\DivineGuard.App" + Instance;
+    private static readonly string ShowEventName = "Local\\DivineGuard.App" + Instance + ".Show";
     private static Mutex? _single;
     private EventWaitHandle? _showEvent;
     private TrayIcon? _tray;
