@@ -94,6 +94,7 @@ public sealed class ProtectionEngine : IAsyncDisposable
     public async Task ApplySettingsAsync()
     {
         await _applyLock.WaitAsync();
+        if (_disposing) { _applyLock.Release(); return; } // servis kapanıyor: korumayı yeniden kurma
         try
         {
             _settings = Settings.Load(_paths, m => _log.LogError("{Message}", m));
@@ -291,7 +292,7 @@ public sealed class ProtectionEngine : IAsyncDisposable
 
     private void OnDeepStateChanged()
     {
-        if (_deep?.State != DeepScanState.Ready) return;
+        if (_disposing || _deep?.State != DeepScanState.Ready) return;
         // Derin tarama hazır olmadan "temiz" sayılıp önbelleğe alınan dosyalar ve çalışan programlar onunla da taransın:
         // izleyici ve süreç korumasını yeniden kur (önbellekleri sıfırlanır, çalışan süreçler yeniden taranır).
         _ = Task.Run(async () =>
@@ -592,8 +593,13 @@ public sealed class ProtectionEngine : IAsyncDisposable
         catch (Exception ex) { _log.LogError(ex, "Koruma yeniden açılamadı."); }
     }
 
+    private volatile bool _disposing;
+
     public async ValueTask DisposeAsync()
     {
+        _disposing = true;
+        // Süren bir "korumayı yeniden kur" işinin bitmesini bekle; sonra başlayanlar hiçbir şey yapmaz.
+        if (await _applyLock.WaitAsync(TimeSpan.FromSeconds(20))) _applyLock.Release();
         _resumeTimer?.Dispose();
         _defenderTimer?.Dispose();
         // Servis duruyor: Defender'ı biz kapattıysak geri aç (cihaz korumasız kalmasın).

@@ -102,7 +102,7 @@ public partial class HomePage : UserControl, IPage
             HeroSub.Text = "Gerçek zamanlı koruma kapalı. Yeni dosyalar otomatik taranmıyor.";
             ShowBanner("Gerçek zamanlı koruma kapalı.", "Ayarlara git", "settings");
         }
-        else if (s.Signatures == 0)
+        else if (s.Signatures == 0 && !s.DeepReady)
         {
             level = "warn";
             HeroTitle.Text = "Dikkat gerekiyor";
@@ -117,7 +117,15 @@ public partial class HomePage : UserControl, IPage
             HeroSub.Text = s.LastSignatureUpdate is { } u
                 ? $"Tüm korumalar açık. Virüs veritabanı {Format.When(u)} güncellendi."
                 : "Tüm korumalar açık.";
-            if (!s.HasAuthKey) ShowBanner("abuse.ch anahtarı yok; virüs veritabanı artık güncellenmeyecek.", "Anahtar ekle", "settings");
+            if (s.Signatures == 0)
+            {
+                // ClamAV imzalarıyla koruma sürüyor; yalnızca MalwareBazaar listesi henüz inmedi.
+                HeroSub.Text = $"Tüm korumalar açık. Derin tarama {s.DeepSignatures / 1000.0:N0} bin imzayla koruyor.";
+                if (!s.HasAuthKey) ShowBanner("MalwareBazaar listesi için ücretsiz abuse.ch anahtarı gerekiyor (derin tarama koruması bundan bağımsız çalışıyor).", "Anahtar ekle", "settings");
+                else if (s.UpdateInProgress) Banner.Visibility = Visibility.Collapsed;
+                else ShowBanner("MalwareBazaar listesi henüz inmedi" + (s.LastUpdateError is { } e0 ? ": " + e0 : "; otomatik olarak tekrar denenecek."), null, null);
+            }
+            else if (!s.HasAuthKey) ShowBanner("abuse.ch anahtarı yok; virüs veritabanı artık güncellenmeyecek.", "Anahtar ekle", "settings");
             else if (s.LastUpdateError is { } err && s.LastSignatureUpdate is { } lu && DateTimeOffset.Now - lu > TimeSpan.FromDays(2))
                 ShowBanner("Son güncelleme başarısız: " + err, null, null);
             else Banner.Visibility = Visibility.Collapsed;
@@ -164,10 +172,11 @@ public partial class HomePage : UserControl, IPage
             _ => "programlar taranmıyor",
         };
 
-        SigValue.Text = $"{s.Signatures:N0}";
-        SigValue.Foreground = Res(s.Signatures > 0 ? "Text" : "Warn");
-        SigSub.Text = s.UpdateInProgress ? (s.UpdateProgress ?? "güncelleniyor...")
-            : s.LastSignatureUpdate is { } t ? $"{s.Families:N0} aile · {Format.When(t)}" : "hiç güncellenmedi";
+        // Toplam imza: MalwareBazaar listesi + derin tarama (ClamAV). İkisi ayrı satırlarda açıklanır.
+        SigValue.Text = $"{s.Signatures + (s.DeepReady ? s.DeepSignatures : 0):N0}";
+        SigValue.Foreground = Res(s.Signatures > 0 || s.DeepReady ? "Text" : "Warn");
+        SigSub.Text = "MalwareBazaar: " + (s.UpdateInProgress ? (s.UpdateProgress ?? "güncelleniyor...")
+            : s.LastSignatureUpdate is { } t ? $"{s.Signatures:N0} imza · {Format.When(t)}" : "henüz inmedi");
         // Derin tarama kendi imzalarını taşır; durumunu ayrı satırda göster.
         SigSub.Text += $"\nDerin tarama: {s.DeepText}";
 

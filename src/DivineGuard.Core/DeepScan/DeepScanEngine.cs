@@ -76,6 +76,29 @@ public sealed unsafe class DeepScanEngine : IDisposable
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>
+    /// libclamav'ın YARA okuyucusu Windows satır sonlu (CRLF) dosyada hiç kural bulamıyor ("0 kural"); git'in
+    /// Windows'ta çekerken çevirmesi ya da Not Defteri ile düzenlenen kullanıcı kuralları böyle olur. Dosyada
+    /// CR varsa LF'ye çevrilmiş kopyası geçici klasöre yazılır ve o yüklenir; yoksa dosyanın kendisi kullanılır.
+    /// </summary>
+    internal static string WithUnixLineEndings(string path, string dir, int index)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            if (Array.IndexOf(bytes, (byte)'\r') < 0) return path;
+            Directory.CreateDirectory(dir);
+            var copy = Path.Combine(dir, $"{index:D4}-{Path.GetFileName(path)}");
+            var lf = new byte[bytes.Length];
+            int n = 0;
+            for (int i = 0; i < bytes.Length; i++)
+                if (!(bytes[i] == (byte)'\r' && i + 1 < bytes.Length && bytes[i + 1] == (byte)'\n')) lf[n++] = bytes[i];
+            using (var fs = File.Create(copy)) fs.Write(lf, 0, n);
+            return copy;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return path; }
+    }
+
+    /// <summary>
     /// Bir YARA kural dosyasını boş bir motorda dener. Motor YARA'nın modüllerini (pe, math...) desteklemez;
     /// böyle bir kural, ana motora yüklenmeden önce burada elenir. Sorun yoksa null, varsa nedeni.
     /// </summary>
@@ -109,10 +132,14 @@ public sealed unsafe class DeepScanEngine : IDisposable
         // Kurallar taramaları bekletmeden, kilit alınmadan önce denenir: bozuk bir kural tüm motoru düşürmesin.
         var rules = new List<string>();
         var skipped = new List<string>();
+        var lfDir = Path.Combine(tempDir, "kurallar-lf");
+        try { if (Directory.Exists(lfDir)) Directory.Delete(lfDir, recursive: true); } catch (IOException) { }
+        int index = 0;
         foreach (var r in ruleFiles ?? [])
         {
-            if (ValidateRuleFile(r) is { } why) skipped.Add($"{Path.GetFileName(r)}: {why}");
-            else rules.Add(r);
+            var path = WithUnixLineEndings(r, lfDir, index++);
+            if (ValidateRuleFile(path) is { } why) skipped.Add($"{Path.GetFileName(r)}: {why}");
+            else rules.Add(path);
         }
 
         var sw = Stopwatch.StartNew();

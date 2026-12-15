@@ -200,11 +200,14 @@ public sealed partial class ProcessGuard : IDisposable
 
     public void Dispose()
     {
-        _cts?.Cancel();
+        // İki kez çağrılabilir (servis kapanırken ve koruma yeniden kurulurken aynı anda): ikincisi bir şey yapmaz.
+        var cts = Interlocked.Exchange(ref _cts, null);
+        if (cts is null) return;
+        cts.Cancel();
         try { _wmi?.Stop(); } catch (ManagementException) { }
         _wmi?.Dispose();
         try { _poller?.Wait(TimeSpan.FromSeconds(2)); } catch (AggregateException) { }
-        _cts?.Dispose();
+        cts.Dispose();
         Mode = "Kapalı";
     }
 }

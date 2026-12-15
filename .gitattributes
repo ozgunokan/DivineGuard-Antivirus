@@ -1,0 +1,3 @@
+# YARA kuralları her zaman LF: libclamav CRLF satır sonlu kural dosyasında kural bulamıyor.
+rules/**/*.yar text eol=lf
+rules/**/*.yara text eol=lf

@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using DivineGuard.Core.Signatures;
@@ -84,6 +84,13 @@ public sealed class SignatureUpdater
 
         var db = HashDatabase.Load(_paths.BulkHashDb);
 
+        // Eski sürümler tam listenin 429'unu genel sınır olarak kaydediyordu; son deneme tam listeyse ona taşı.
+        if (manifest.Format < 2 && manifest.RateLimitedUntil is not null && manifest.LastFullAttempt is { } lf && lf == manifest.LastAttempt)
+        {
+            manifest.FullRateLimitedUntil = manifest.RateLimitedUntil;
+            manifest.RateLimitedUntil = null;
+        }
+
         if (manifest.RateLimitedUntil is { } until && now < until)
             return new UpdateResult(UpdateStatus.UpToDate,
                 $"abuse.ch istek sınırı nedeniyle bekleniyor ({until.ToLocalTime():HH:mm}'e kadar).", 0, db.Count);
@@ -91,7 +98,11 @@ public sealed class SignatureUpdater
         bool fullWanted = db.Count == 0 || manifest.LastFullUpdate is null ||
                           now - manifest.LastFullUpdate > TimeSpan.FromDays(Math.Max(1, settings.FullRefreshDays));
         // Tam liste çok büyük ve sunucu sık denemeyi cezalandırıyor: başarısız denemeden sonra 24 saat bekle.
-        bool fullAllowed = manifest.LastFullAttempt is null || now - manifest.LastFullAttempt > FullRetryInterval;
+        bool fullAllowed = (manifest.LastFullAttempt is null || now - manifest.LastFullAttempt > FullRetryInterval)
+                           && !(manifest.FullRateLimitedUntil is { } fu && now < fu);
+        if (kind == UpdateKind.Full && manifest.FullRateLimitedUntil is { } fullUntil && now < fullUntil)
+            return new UpdateResult(UpdateStatus.UpToDate,
+                $"abuse.ch tam liste sınırı nedeniyle bekleniyor ({fullUntil.ToLocalTime():dd.MM HH:mm}'e kadar); son 48 saat güncellemesi çalışıyor.", 0, db.Count);
         bool full = kind switch
         {
             UpdateKind.Full => true,
@@ -110,8 +121,9 @@ public sealed class SignatureUpdater
         var result = await DownloadAndApplyAsync(full, key, db, manifest, now, progress, ct);
 
         // Tam liste inmezse boş kalmayalım: en azından son 48 saatin imzalarını yükle.
-        // Tam liste 24 saat sonra tekrar denenir. İstek sınırına takıldıysak hiç denemeyiz.
-        if (result.Status == UpdateStatus.Failed && full && kind == UpdateKind.Auto && manifest.RateLimitedUntil is null)
+        // Tam liste 24 saat sonra tekrar denenir. Tam liste 429 aldıysa da denenir (ayrı sınır); son 48 saat
+        // listesi sınıra takıldıysa hiç denenmez. Elle "güncelle" de tam liste inmezse yedeğe düşer.
+        if (result.Status == UpdateStatus.Failed && full && kind != UpdateKind.Full && manifest.RateLimitedUntil is null)
         {
             progress?.Report(result.Message);
             progress?.Report("Yedek plan: son 48 saatin imzaları yükleniyor...");
@@ -152,6 +164,7 @@ public sealed class SignatureUpdater
             if (full) manifest.LastFullUpdate = now; else manifest.LastRecentUpdate = now;
             manifest.LastError = null;
             manifest.RateLimitedUntil = null;
+            if (full) manifest.FullRateLimitedUntil = null;
             manifest.HashCount = updated.Count;
             manifest.FamilyCount = updated.KnownFamilyCount;
             manifest.Save(_paths);
@@ -163,7 +176,8 @@ public sealed class SignatureUpdater
         }
         catch (RateLimitedException rl)
         {
-            manifest.RateLimitedUntil = now + rl.RetryAfter;
+            if (full) manifest.FullRateLimitedUntil = now + rl.RetryAfter;
+            else manifest.RateLimitedUntil = now + rl.RetryAfter;
             manifest.LastError = rl.Message;
             manifest.Save(_paths);
             return new UpdateResult(UpdateStatus.Failed, "Güncelleme ertelendi: " + rl.Message, 0, db.Count);

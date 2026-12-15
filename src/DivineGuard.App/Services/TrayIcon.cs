@@ -101,8 +101,8 @@ public sealed class TrayIcon : IDisposable
             null => ("alert", "DivineGuard — koruma servisi çalışmıyor"),
             { Paused: true } => ("warn", $"DivineGuard — koruma duraklatıldı ({s.PauseText})"),
             { RealTimeActive: false } => ("warn", "DivineGuard — gerçek zamanlı koruma kapalı"),
-            { Signatures: 0 } => ("warn", "DivineGuard — virüs veritabanı boş, güncelleme gerekli"),
-            _ => ("ok", $"DivineGuard — korunuyorsunuz\n{s.Signatures:N0} imza"),
+            { Signatures: 0, DeepReady: false } => ("warn", "DivineGuard — virüs veritabanı boş, güncelleme gerekli"),
+            _ => ("ok", $"DivineGuard — korunuyorsunuz\n{s.Signatures + (s.DeepReady ? s.DeepSignatures : 0):N0} imza"),
         };
         // Öncelik: DivineGuard'ın kendi güncellemesi > tarama > elle istenen veritabanı güncellemesi.
         // Zamanlanmış (saatlik) veritabanı güncellemeleri simgeyi oynatmaz.

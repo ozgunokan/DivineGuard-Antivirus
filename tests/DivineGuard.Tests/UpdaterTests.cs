@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using DivineGuard.Core;
 using DivineGuard.Core.Updates;
@@ -131,7 +131,7 @@ public class UpdaterTests
     }
 
     [Fact]
-    public async Task Rate_limit_stops_all_requests_until_it_expires()
+    public async Task Recent_list_rate_limit_stops_all_requests_until_it_expires()
     {
         using var env = new TempEnv();
         new Settings { AbuseChAuthKey = "test-key" }.Save(env.Paths);
@@ -147,7 +147,7 @@ public class UpdaterTests
 
         var first = await updater.UpdateAsync(UpdateKind.Auto);
         Assert.Equal(UpdateStatus.Failed, first.Status);
-        Assert.Equal(1, requests); // yeniden deneme yok, yedek plan isteği de yok
+        Assert.Equal(2, requests); // tam liste 429 → yedek plan (son 48 saat) de 429; yeniden deneme yok
 
         var m = SignatureManifest.Load(env.Paths);
         Assert.NotNull(m.RateLimitedUntil);
@@ -155,7 +155,70 @@ public class UpdaterTests
 
         var second = await updater.UpdateAsync(UpdateKind.Auto);
         Assert.Equal(UpdateStatus.UpToDate, second.Status);
-        Assert.Equal(1, requests); // sınır bitene kadar sunucuya hiç gidilmez
+        Assert.Equal(2, requests); // sınır bitene kadar sunucuya hiç gidilmez
+    }
+
+    [Fact]
+    public async Task Full_list_rate_limit_still_loads_the_recent_list()
+    {
+        // abuse.ch tam listeyi anahtar başına sıkı sınırlıyor (Retry-After ~13 saat); son 48 saat listesi ayrı sınırlı.
+        using var env = new TempEnv();
+        new Settings { AbuseChAuthKey = "test-key" }.Save(env.Paths);
+        var csv = "\"2026-12-12\", \"094fd325049b8a9cf6d3e5ef2a6d4cc6a567d7d49c35f8bb8dd9e3c6acf3d78d\""u8.ToArray();
+        var asked = new List<string>();
+        var handler = new RoutingHandler(req =>
+        {
+            asked.Add(Path.GetFileName(req.RequestUri!.AbsolutePath));
+            if (asked[^1] != "full.csv.zip") return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(csv) };
+            var r = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            r.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(771));
+            return r;
+        });
+        var time = new FakeTime(DateTimeOffset.UtcNow);
+        var updater = new SignatureUpdater(env.Paths, new HttpClient(handler), time) { RetryDelayUnit = TimeSpan.FromMilliseconds(1) };
+
+        var first = await updater.UpdateAsync(UpdateKind.Auto);
+        Assert.Equal(UpdateStatus.Updated, first.Status);
+        Assert.Equal(["full.csv.zip", "recent.csv"], asked);
+        var m = SignatureManifest.Load(env.Paths);
+        Assert.Equal(1, m.HashCount);
+        Assert.Null(m.RateLimitedUntil);
+        Assert.NotNull(m.FullRateLimitedUntil);
+
+        // Bir saat sonra: tam liste hâlâ sınırda, yalnızca son 48 saat istenir.
+        time.Advance(TimeSpan.FromHours(1));
+        asked.Clear();
+        await updater.UpdateAsync(UpdateKind.Auto);
+        Assert.Equal(["recent.csv"], asked);
+
+        // Elle "tam liste" de sınır bitene kadar sunucuya gitmez.
+        asked.Clear();
+        Assert.Equal(UpdateStatus.UpToDate, (await updater.UpdateAsync(UpdateKind.Full)).Status);
+        Assert.Empty(asked);
+    }
+
+    [Fact]
+    public async Task Old_manifest_with_full_list_rate_limit_is_migrated()
+    {
+        // 0.2.6 ve öncesi: tam liste 429'u genel sınır olarak yazılmıştı ve son 48 saat de engelleniyordu.
+        using var env = new TempEnv();
+        new Settings { AbuseChAuthKey = "test-key" }.Save(env.Paths);
+        var now = DateTimeOffset.UtcNow;
+        Directory.CreateDirectory(env.Paths.SignaturesDir);
+        var t = now.AddMinutes(-30).ToString("O");
+        File.WriteAllText(env.Paths.Manifest, $$"""{"lastAttempt":"{{t}}","lastFullAttempt":"{{t}}","rateLimitedUntil":"{{now.AddHours(12):O}}"}""");
+        var csv = "\"2026-12-12\", \"094fd325049b8a9cf6d3e5ef2a6d4cc6a567d7d49c35f8bb8dd9e3c6acf3d78d\""u8.ToArray();
+        var asked = new List<string>();
+        var handler = new RoutingHandler(req =>
+        {
+            asked.Add(Path.GetFileName(req.RequestUri!.AbsolutePath));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(csv) };
+        });
+        var updater = new SignatureUpdater(env.Paths, new HttpClient(handler), new FakeTime(now)) { RetryDelayUnit = TimeSpan.FromMilliseconds(1) };
+
+        Assert.Equal(UpdateStatus.Updated, (await updater.UpdateAsync(UpdateKind.Auto)).Status);
+        Assert.Equal(["recent.csv"], asked);
+        Assert.NotNull(SignatureManifest.Load(env.Paths).FullRateLimitedUntil);
     }
 
     [Fact]
