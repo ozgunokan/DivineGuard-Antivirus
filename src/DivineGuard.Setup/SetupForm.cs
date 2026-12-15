@@ -258,11 +258,46 @@ namespace DivineGuard.Setup
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static int Main(string[] args)
         {
+            if (Array.Exists(args, a => string.Equals(a, "--guncelle", StringComparison.OrdinalIgnoreCase)))
+                return SilentUpdate();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new SetupForm());
+            return 0;
+        }
+
+        /// <summary>
+        /// DivineGuard servisinin indirip imzasını doğruladığı yeni sürümü pencere açmadan kurar. Kurcalama Koruması ya da
+        /// eksik bileşen kontrolleri ilk kurulumdakiyle aynıdır; yeniden başlatma gerekmez. Günlük: ProgramData\DivineGuard\logs\guncelleme.log.
+        /// </summary>
+        private static int SilentUpdate()
+        {
+            var logFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DivineGuard", "logs", "guncelleme.log");
+            void Log(string line)
+            {
+                try { File.AppendAllText(logFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}", new UTF8Encoding(false)); }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            try { Directory.CreateDirectory(Path.GetDirectoryName(logFile)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            Log("=== Sessiz güncelleme: " + Application.ProductVersion);
+            if (Checks.GetTamperState(out var detail) == TamperState.On)
+            {
+                Log("Kurcalama Koruması açık; güncelleme yapılmadı. " + detail);
+                return 2;
+            }
+            try
+            {
+                new Installer(Log, (text, _) => Log("» " + text)).RunAsync(update: true).GetAwaiter().GetResult();
+                Log("Güncelleme tamamlandı.");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Log("HATA: " + ex);
+                return 1;
+            }
         }
     }
 }

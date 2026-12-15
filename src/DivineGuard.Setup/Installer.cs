@@ -31,7 +31,8 @@ namespace DivineGuard.Setup
 
         public static bool HasPayload => Assembly.GetExecutingAssembly().GetManifestResourceInfo("payload.zip") != null;
 
-        public async Task RunAsync()
+        /// <param name="update">Servisin başlattığı sessiz güncelleme: arayüz, oturum açmış kullanıcılarda yeniden başlatılır.</param>
+        public async Task RunAsync(bool update = false)
         {
             Directory.CreateDirectory(_work);
             try
@@ -46,7 +47,7 @@ namespace DivineGuard.Setup
                 var scripts = Path.Combine(pkg, "scripts");
 
                 _step("DivineGuard kuruluyor (tarama motoru indiriliyor, ~215 MB)", -1);
-                await RunScriptAsync(Path.Combine(scripts, "install-service.ps1"), "-Yes -NoLaunch");
+                await RunScriptAsync(Path.Combine(scripts, "install-service.ps1"), update ? "-Yes -NoLaunch -RelaunchTray" : "-Yes -NoLaunch");
 
                 if (!Checks.AppControlSupported)
                     _log($"App Control atlandı: Windows 11 22H2 veya üstü gerekir (bu bilgisayar: derleme {Checks.WindowsBuild}).");

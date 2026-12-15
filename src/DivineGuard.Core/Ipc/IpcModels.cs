@@ -7,6 +7,8 @@ namespace DivineGuard.Core.Ipc;
 public static class IpcCommands
 {
     public const string Status = "status";
+    /// <summary>DivineGuard'ın yeni sürümünü şimdi denetle ve varsa kur (yönetici).</summary>
+    public const string AppUpdate = "app.update";
     public const string History = "history";
     public const string QuarantineList = "quarantine.list";
     public const string QuarantineRestore = "quarantine.restore"; // yönetici
@@ -102,7 +104,14 @@ public sealed record ServiceStatus(
     string DefenderText = "",
     string? DefenderError = null,
     DateTimeOffset? PausedUntil = null,     // koruma süreli duraklatıldıysa bitiş zamanı
-    bool PausedUntilRestart = false)        // koruma bilgisayar yeniden başlatılana kadar duraklatıldı
+    bool PausedUntilRestart = false,        // koruma bilgisayar yeniden başlatılana kadar duraklatıldı
+    IReadOnlyList<Protection.UsbScanStatus>? UsbScans = null, // süren ve son 10 dakikada biten USB taramaları
+    bool UsbScanActive = false,
+    string AppUpdateText = "",              // otomatik güncelleme durumu
+    int ActiveScans = 0,                    // sürmekte olan taramalar (elle başlatılan + USB); tepsi simgesi döner
+    bool ManualUpdate = false,              // kullanıcının istediği veritabanı güncellemesi sürüyor (zamanlanmış olanlar sayılmaz)
+    string? AppUpdateVersion = null,        // DivineGuard'ın bu sürümü indiriliyor/kuruluyor
+    bool AppUpdateInstalling = false)       // kurulum başlamak üzere: arayüz birazdan kapanıp yeniden açılır
 {
     public bool Paused => PausedUntilRestart || PausedUntil is not null;
 
@@ -110,6 +119,8 @@ public sealed record ServiceStatus(
     public string PauseText => PausedUntilRestart ? "bilgisayar yeniden başlatılana kadar" : PausedUntil is { } t ? $"{t.LocalDateTime:HH:mm}'e kadar" : "";
 
     public bool DeepReady => DeepState == "Ready";
+
+    public bool Scanning => ActiveScans > 0;
 
     /// <summary>Kullanıcıya gösterilecek kısa derin tarama durumu.</summary>
     public string DeepText => DeepState switch
@@ -138,4 +149,6 @@ public sealed record SettingsView(
     string? NewAuthKey = null, // yeni anahtar: sadece settings.set'te, değiştirilecekse doldurulur
     bool DeepScanEnabled = true,
     DeepScan.DeepScanMode DeepScanMode = DeepScan.DeepScanMode.Light,
-    List<string>? Exclusions = null);
+    List<string>? Exclusions = null,
+    bool UsbScanEnabled = true,
+    bool AutoUpdateEnabled = true);

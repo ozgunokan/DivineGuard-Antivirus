@@ -33,13 +33,15 @@ public partial class SettingsPage : UserControl, IPage
             var s = Settings.Load(_state.Paths);
             _loaded = new SettingsView(s.RealTimeEnabled, s.ProcessGuardEnabled, s.ThreatAction, s.UpdateIntervalMinutes,
                 s.WatchedFolders, Settings.DefaultWatchedFolders(), !string.IsNullOrEmpty(s.EffectiveAuthKey), DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode,
-                Exclusions: s.Exclusions);
+                Exclusions: s.Exclusions, UsbScanEnabled: s.UsbScanEnabled, AutoUpdateEnabled: s.AutoUpdateEnabled);
         }
         if (_loaded is null) return;
 
         RealTime.IsChecked = _loaded.RealTimeEnabled;
         ProcessGuard.IsChecked = _loaded.ProcessGuardEnabled;
         DeepScan.IsChecked = _loaded.DeepScanEnabled;
+        UsbScan.IsChecked = _loaded.UsbScanEnabled;
+        AutoUpdate.IsChecked = _loaded.AutoUpdateEnabled;
         DeepFull.IsChecked = _loaded.DeepScanMode == DivineGuard.Core.DeepScan.DeepScanMode.Full;
         DeepLight.IsChecked = !DeepFull.IsChecked;
         ActionQuarantine.IsChecked = _loaded.ThreatAction == ThreatAction.Quarantine;
@@ -61,6 +63,7 @@ public partial class SettingsPage : UserControl, IPage
             $"Koruma servisi: {(st is null ? "çalışmıyor" : st.RunningElevated ? "çalışıyor (sistem yetkisiyle)" : "çalışıyor (yönetici değil — geliştirme modu)")}\n" +
             $"Bu pencere: {(_state.IsElevated ? "yönetici" : "standart kullanıcı")}\n" +
             $"Derin tarama: {st?.DeepText ?? "bilinmiyor"}{(st is { DeepReady: true } ? $" — veritabanı {st.DeepDbVersion}" : "")}{(st?.DeepState is "Failed" or "NotInstalled" && st.DeepDetail is { } d ? $" — {d}" : "")}\n" +
+            (string.IsNullOrEmpty(st?.AppUpdateText) ? "" : $"Otomatik güncelleme: {st!.AppUpdateText}\n") +
             "İmza kaynakları: abuse.ch MalwareBazaar (CC0), Cisco Talos\n" +
             "Derin tarama motoru ClamAV® kütüphanesine dayanır (GPLv2; lisans metni kurulum klasöründe: engine\\COPYING.txt).";
     }
@@ -100,6 +103,8 @@ public partial class SettingsPage : UserControl, IPage
             RealTimeEnabled = RealTime.IsChecked == true,
             ProcessGuardEnabled = ProcessGuard.IsChecked == true,
             DeepScanEnabled = DeepScan.IsChecked == true,
+            UsbScanEnabled = UsbScan.IsChecked == true,
+            AutoUpdateEnabled = AutoUpdate.IsChecked == true,
             DeepScanMode = DeepFull.IsChecked == true ? DivineGuard.Core.DeepScan.DeepScanMode.Full : DivineGuard.Core.DeepScan.DeepScanMode.Light,
             ThreatAction = ActionReport.IsChecked == true ? ThreatAction.ReportOnly : ThreatAction.Quarantine,
             UpdateIntervalMinutes = minutes,

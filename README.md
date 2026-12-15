@@ -112,7 +112,8 @@ Kaldırmak için Ayarlar → Uygulamalar → DivineGuard Antivirüs → Kaldır,
 - **Karantina:** geri yükleme (yönetici izni ister, dosyayı izin listesine ekler) ve kalıcı silme.
 - **Geçmiş:** tüm tespitler ve ne yapıldığı.
 - **Ayarlar:** gerçek zamanlı koruma, süreç koruması, tehdit eylemi, izlenen klasörler, Auth-Key, güncelleme aralığı. Değişiklikler servisi yeniden başlatmadan hemen uygulanır.
-- **Sistem tepsisi:** pencere kapatılınca tepside kalır; tehdit engellenince ve servis durunca Windows bildirimi gösterir.
+- **Ayarlar** ayrıca USB taramasını, otomatik güncellemeyi ve tarama dışında bırakılanları içerir.
+- **Sistem tepsisi:** pencere kapatılınca tepside kalır; tehdit engellenince ve servis durunca Windows bildirimi gösterir. Simge durumu gösterir: mavi kalkan = korunuyor, turuncu nokta = dikkat (duraklatıldı, koruma kapalı, veritabanı boş), kırmızı nokta = servis çalışmıyor. Bir tarama (hızlı/tam/özel ya da USB) sürerken köşede dönen bir halka görünür (korunuyorken yeşil, dikkat durumunda turuncu). DivineGuard'ın yeni sürümü indirilip kurulurken ya da elle "Virüs veritabanını güncelle" denince köşede mor rozette ucu oklu dönen bir yay görünür; kurulum başlamadan önce "DivineGuard güncelleniyor" bildirimi gelir, simge birkaç saniye kaybolup yeni sürümle geri gelir. Saatlik otomatik veritabanı güncellemelerinde simge değişmez. Sağ tık menüsü: aç, hızlı tarama, veritabanını güncelle, korumayı duraklat/sürdür.
 
 Güvenlik kuralı: durum, geçmiş, tarama ve güncelleme herkese açık. Korumayı zayıflatan işlemler (ayar değiştirmek, karantinadan geri yüklemek) UAC onaylı yönetici ister. Arayüz bu durumda "Yönetici olarak aç" düğmesi gösterir. Servis, arayüzden gelen "şu dosyayı karantinaya al" isteğinde dosyayı kendisi yeniden tarar; temiz çıkan dosyayı karantinaya almaz.
 
@@ -180,6 +181,22 @@ Saatin yanındaki DivineGuard simgesine sağ tıklayıp **Korumayı duraklat** �
 
 Ayarlar → **Tarama dışında bırakılanlar**: klasör ya da dosya ekleyin. Bu yollar hiçbir taramada okunmaz, temiz sayılır ve içlerindeki programlar App Control'de onaylanır. Yalnızca yönetici değiştirebilir; bütün bir sürücü (`C:\`) eklenemez. Komut satırı (birden çok bilgisayara betikle dağıtmak için): `divineguard exclude list`, `divineguard exclude add <yol...>`, `divineguard exclude remove <yol...>`.
 
+### USB taraması
+
+USB bellek ya da USB ile bağlı harici disk takılınca bütün sürücü arka planda taranır. Tehditler gerçek zamanlı korumadaki gibi karantinaya alınır, şüpheliler bildirilir. Tepsi simgesi taramanın başladığını ve sonucunu bildirir; sürücü erken çıkarılırsa tarama sessizce biter. Ayarlar → **USB taraması** ile kapatılabilir. Koruma duraklatılmışken takılan sürücüler taranmaz.
+
+### Otomatik güncelleme
+
+Servis 6 saatte bir GitHub'daki son sürüme bakar. Yeni sürüm varsa kurulum dosyasını `%ProgramData%\DivineGuard\updates` klasörüne indirir ve yalnızca şu koşullar sağlanırsa pencere açmadan kurar:
+
+- dosyanın imzası (`.sig`, ECDSA P-256) DivineGuard'ın içine gömülü açık anahtarla doğrulanır;
+- dosyanın sürümü etiketle aynıdır ve kurulu sürümden yenidir;
+- indirme adresi bu deponun GitHub sürümleridir.
+
+Kurulum sırasında servis birkaç saniye yeniden başlar, arayüz açık oturumlarda kendiliğinden yeniden açılır ve "güncellendi" bildirimi gösterir. Yeniden başlatma gerekmez. Günlük: `%ProgramData%\DivineGuard\logs\guncelleme.log`. Hemen denetlemek için `divineguard upgrade`; kapatmak için Ayarlar → **Otomatik güncelleme**.
+
+Sürüm imzası GitHub Actions'ta `UPDATE_SIGNING_KEY` sırrıyla atılır. Sır tanımlı değilse sürüm yine yayınlanır ama `.sig` olmadığı için kurulu bilgisayarlar o sürüme kendiliğinden geçmez.
+
 ## İmzalar
 
 - **Auth-Key:** ücretsiz, https://auth.abuse.ch/ adresinden alınır. Arayüzde Ayarlar'dan veya `divineguard update --auth-key <ANAHTAR>` ile verilir.
@@ -201,6 +218,9 @@ divineguard history                                     # son tespitler
 divineguard allow <dosya...>                            # yanlış alarmı izin listesine ekler (yönetici)
 divineguard appcontrol status                           # App Control ve Defender durumu
 divineguard appcontrol inventory [klasör...]            # kurulu programları tarayıp onaylar
+divineguard exclude list | add <yol...> | remove <yol...> # tarama dışında bırakılanlar (yönetici)
+divineguard pause <dakika|0> / divineguard resume       # korumayı duraklat / sürdür
+divineguard upgrade                                     # DivineGuard'ın yeni sürümünü şimdi denetle ve kur (yönetici)
 ```
 
 Servis çalışıyorsa `update` güncellemeyi servise yaptırır. Çıkış kodları: 0 = temiz, 1 = tehdit, 2 = hata, 3 = yalnızca şüpheli (`appcontrol inventory`). Test için veri klasörü `DIVINEGUARD_DATA` ortam değişkeniyle değiştirilebilir.
@@ -208,8 +228,8 @@ Servis çalışıyorsa `update` güncellemeyi servise yaptırır. Çıkış kodl
 ## Sıradaki adımlar
 
 1. App Control: arayüzde durum ve "engellendi, taranıyor" bildirimi
-2. Web koruması (zararlı alan adlarını engelleme), USB taraması
-3. Tek dosyalık kurulum programı (setup.exe)
+2. Web koruması (zararlı alan adlarını engelleme)
+3. Bellek kullanımını azaltma (tepsi simgesini ayrı küçük programa ayırma)
 
 ## Test
 
@@ -243,6 +263,7 @@ DivineGuard telemetri göndermez, taradığı dosyaları veya bunların içeriğ
 | `mb-api.abuse.ch` | MalwareBazaar hash listesini indirmek | Kullanıcının girdiği abuse.ch Auth-Key (abuse.ch bunu şart koşar) | Ayarlar > kontrol aralığı 0 (otomatik güncelleme kapalı); elle güncelleme yalnızca istenince |
 | `database.clamav.net` | Derin tarama imzalarını indirmek | Standart indirme isteği (sürüm bilgisi) | Ayarlar > Derin tarama kapalı |
 | `www.clamav.net` | Yalnızca kurulumda motor paketini indirmek | Standart indirme isteği | `install-service.ps1 -SkipEngine` |
+| `api.github.com`, `github.com` | DivineGuard'ın yeni sürümünü denetlemek ve indirmek (6 saatte bir) | Standart istek (`User-Agent: DivineGuard-Updater/<sürüm>`) | Ayarlar > Otomatik güncelleme kapalı |
 
 Bu hizmetlerin kendi gizlilik politikaları:
 - [abuse.ch](https://abuse.ch/privacy-policy/)

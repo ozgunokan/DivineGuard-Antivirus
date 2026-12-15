@@ -25,6 +25,20 @@
                         </StackPanel>
                     </CheckBox>
                     <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
+                    <CheckBox x:Name="UsbScan" Style="{StaticResource ToggleSwitch}">
+                        <StackPanel>
+                            <TextBlock Text="USB taraması" FontSize="14" FontWeight="SemiBold" />
+                            <TextBlock Text="USB bellek ya da USB disk takılınca bütün sürücü arka planda taranır." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </CheckBox>
+                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
+                    <CheckBox x:Name="AutoUpdate" Style="{StaticResource ToggleSwitch}">
+                        <StackPanel>
+                            <TextBlock Text="Otomatik güncelleme" FontSize="14" FontWeight="SemiBold" />
+                            <TextBlock Text="Yeni DivineGuard sürümleri GitHub'dan indirilir, imzası doğrulanır ve kendiliğinden kurulur (6 saatte bir bakılır)." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </CheckBox>
+                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
                     <CheckBox x:Name="DeepScan" Style="{StaticResource ToggleSwitch}">
                         <StackPanel>
                             <TextBlock Text="Derin tarama" FontSize="14" FontWeight="SemiBold" />

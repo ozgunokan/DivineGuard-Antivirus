@@ -45,6 +45,9 @@ public sealed class ScanJobManager(Func<Scanner> scanner, Func<bool> deepReady)
         return true;
     }
 
+    /// <summary>Sürmekte olan elle başlatılmış taramalar (tüm kullanıcılar).</summary>
+    public int ActiveCount => _jobs.Values.Count(j => !j.Done);
+
     public void CancelAll()
     {
         foreach (var j in _jobs.Values) j.Cancel();

@@ -83,11 +83,35 @@ jobs:
           Compress-Archive "$dir/*" "DivineGuard-${{ steps.ver.outputs.version }}-win-x64.zip"
           "note=$note" >> $env:GITHUB_OUTPUT
 
+      # Otomatik güncelleme yalnızca bu imzası tutan kurulum dosyalarını kurar (açık anahtar AppUpdater.cs içinde).
+      - name: Kurulum dosyasını güncelleme anahtarıyla imzala
+        id: updsig
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $exe = "artifacts/setup/DivineGuard-Kurulum-${{ steps.ver.outputs.version }}.exe"
+          if (-not $env:UPDATE_SIGNING_KEY) {
+            Write-Warning 'UPDATE_SIGNING_KEY sırrı yok: kurulum dosyası imzalanmadı, kurulu DivineGuard''lar bu sürüme kendiliğinden güncellenmez.'
+            "files=$exe" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $key = [System.Security.Cryptography.ECDsa]::Create()
+          $key.ImportFromPem($env:UPDATE_SIGNING_KEY)
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $sig = $key.SignData($bytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+          [IO.File]::WriteAllBytes("$PWD/$exe.sig", $sig)
+          # Gömülü açık anahtarla doğrula: anahtar yanlışsa sürüm yayınlanmasın.
+          $pub = ([regex]::Match((Get-Content src/DivineGuard.Core/Updates/AppUpdater.cs -Raw), '-----BEGIN PUBLIC KEY-----[\s\S]+?-----END PUBLIC KEY-----').Value -split "`n" | ForEach-Object Trim) -join "`n"
+          $check = [System.Security.Cryptography.ECDsa]::Create(); $check.ImportFromPem($pub)
+          if (-not $check.VerifyData($bytes, $sig, [System.Security.Cryptography.HashAlgorithmName]::SHA256)) { throw 'İmza, DivineGuard içindeki açık anahtarla doğrulanamadı (UPDATE_SIGNING_KEY yanlış anahtar).' }
+          "files=$exe $exe.sig" >> $env:GITHUB_OUTPUT
+
       - name: GitHub sürümü oluştur
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: >
-          gh release create '${{ github.ref_name }}' "DivineGuard-${{ steps.ver.outputs.version }}-win-x64.zip" "artifacts/setup/DivineGuard-Kurulum-${{ steps.ver.outputs.version }}.exe"
+          gh release create '${{ github.ref_name }}' "DivineGuard-${{ steps.ver.outputs.version }}-win-x64.zip" ${{ steps.updsig.outputs.files }}
           --title "DivineGuard ${{ steps.ver.outputs.version }}"
           --notes "Kurulum: DivineGuard-Kurulum-${{ steps.ver.outputs.version }}.exe dosyasını çalıştırın (eksik .NET çalışma zamanını ve tarama motorunu kendisi indirir; kurulum dosyası imzasızdır). Elle kurulum: zip'i açın, yönetici PowerShell'de scripts\install-service.ps1 çalıştırın. Gereksinim: Windows 10/11 x64; App Control için Windows 11 22H2. ${{ steps.pack.outputs.note }} Code signing policy: https://github.com/${{ github.repository }}#code-signing-policy"

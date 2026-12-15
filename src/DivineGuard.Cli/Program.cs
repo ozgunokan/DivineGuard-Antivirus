@@ -26,6 +26,7 @@ try
         "pause" => await Pause(args.Skip(1).ToArray()),
         "exclude" => await Exclude(args.Skip(1).ToArray()),
         "resume" => await Resume(),
+        "upgrade" => await Upgrade(),
         _ => Help(),
     };
 }
@@ -75,6 +76,7 @@ int Help()
           divineguard allow <dosya...>              Yanlış alarm veren dosyaları izin listesine ekler (yönetici).
           divineguard exclude list | add <yol...> | remove <yol...>
                                                     Tarama dışında bırakılan klasör ve dosyalar (ekle/çıkar: yönetici).
+          divineguard upgrade                       DivineGuard'ın yeni sürümünü şimdi denetler, varsa imzasını doğrulayıp kurar (yönetici).
           divineguard pause <dakika|0>              Korumayı duraklatır; 0 = bilgisayar yeniden başlatılana kadar (yönetici).
           divineguard resume                        Duraklatılan korumayı hemen açar.
           divineguard appcontrol status             App Control (bilinmeyen programları engelleme) ve Defender durumu.
@@ -313,6 +315,10 @@ int Info()
         if (live.DeepState is "Failed" or "NotInstalled" && live.DeepDetail is { } dd) Write(ConsoleColor.DarkYellow, $"Derin tarama notu: {dd}\n");
         Console.WriteLine($"Tehdit eylemi    : {(live.ThreatAction == ThreatAction.Quarantine ? "karantinaya al" : "sadece bildir")}");
         if (live.UpdateInProgress) Console.WriteLine($"Güncelleme       : sürüyor — {live.UpdateProgress}");
+        Console.WriteLine($"USB taraması     : {(live.UsbScanActive ? "açık" : "kapalı")}");
+        foreach (var u in live.UsbScans ?? [])
+            Console.WriteLine($"  {u.Drive} {u.Label}: {(u.Done ? u.Cancelled ? "yarıda kaldı" : "bitti" : "taranıyor")} — {u.Scanned:N0} dosya, {u.Threats} tehdit, {u.Suspicious} şüpheli");
+        if (!string.IsNullOrEmpty(live.AppUpdateText)) Console.WriteLine($"Otomatik güncelleme: {live.AppUpdateText}");
     }
     else
     {
@@ -544,6 +550,17 @@ async Task<int> Resume()
     if (!Report(await svc.SendAsync(IpcCommands.ProtectionResume))) return 2;
     Write(ConsoleColor.Green, "Koruma yeniden açık.\n");
     return 0;
+}
+
+async Task<int> Upgrade()
+{
+    if (await ServiceAsync() is not { } svc) { Error("Koruma servisi çalışmıyor."); return 2; }
+    Console.WriteLine("Yeni sürüm denetleniyor...");
+    var r = await svc.SendAsync(IpcCommands.AppUpdate, timeout: TimeSpan.FromMinutes(10));
+    if (!Report(r)) return 2;
+    var msg = r.As<string>() ?? "";
+    Write(msg.StartsWith("Güncelleme başarısız") ? ConsoleColor.Red : ConsoleColor.Green, msg + "\n");
+    return msg.StartsWith("Güncelleme başarısız") ? 1 : 0;
 }
 
 async Task<int> Exclude(string[] a)

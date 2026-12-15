@@ -8,6 +8,7 @@ using DivineGuard.Core.Defender;
 using DivineGuard.Core.DeepScan;
 using DivineGuard.Core.Engines;
 using DivineGuard.Core.Ipc;
+using DivineGuard.Core.Protection;
 using DivineGuard.Core.Quarantine;
 using DivineGuard.Core.Signatures;
 using DivineGuard.Core.Updates;
@@ -36,10 +37,13 @@ public sealed class ProtectionEngine : IAsyncDisposable
     private readonly bool _elevated;
     private RealTimeMonitor? _monitor;
     private ProcessGuard? _guard;
+    private UsbScanner? _usb;
+    private AppUpdater? _updater;
     private DeepScanService? _deep;
     private readonly string _engineInstallDir;
     private Settings _settings = new();
     private volatile string? _updateProgress;
+    private volatile bool _manualUpdate;
     private int _threats;
     private AppControlManager? _appControl;
     private CodeIntegrityWatcher? _ciWatcher;
@@ -124,6 +128,36 @@ public sealed class ProtectionEngine : IAsyncDisposable
                 _log.LogInformation("Süreç koruması açık ({Mode}).", _guard.Mode);
             }
             else _log.LogWarning("Süreç koruması ayarlardan kapatılmış.");
+
+            if (_settings.UsbScanEnabled && _usb is null)
+            {
+                try
+                {
+                    _usb = new UsbScanner(Holder, Handler, () => Paused);
+                    _usb.Info += m => _log.LogInformation("{Message}", m);
+                    _usb.Warning += m => _log.LogWarning("{Message}", m);
+                    _usb.Start();
+                    _log.LogInformation("USB taraması açık: takılan USB sürücüler taranır.");
+                }
+                catch (Exception ex) when (ex is System.Management.ManagementException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+                {
+                    _usb?.Dispose();
+                    _usb = null;
+                    _log.LogError(ex, "USB taraması başlatılamadı.");
+                }
+            }
+            else if (!_settings.UsbScanEnabled && _usb is not null)
+            {
+                _usb.Dispose();
+                _usb = null;
+                _log.LogWarning("USB taraması ayarlardan kapatılmış.");
+            }
+
+            if (_updater is null && _elevated)
+            {
+                _updater = new AppUpdater(_paths, Version, () => _settings.AutoUpdateEnabled, m => _log.LogWarning("{Message}", m));
+                _updater.Start();
+            }
 
             if (_settings.DeepScanEnabled && _deep is null)
             {
@@ -319,7 +353,10 @@ public sealed class ProtectionEngine : IAsyncDisposable
             _appControl is { Enabled: true } ac ? ac.Base!.Mode : "Kapalı", _appControl?.ApprovedCount ?? 0,
             _appControl?.LastDeploy, _appControl?.LastError,
             _settings.DisableDefender || File.Exists(DefenderStatePath) ? DefenderControl.GetStatus().Text : "", _defenderError,
-            _pausedUntilRestart ? null : Paused ? _pausedUntil : null, _pausedUntilRestart);
+            _pausedUntilRestart ? null : Paused ? _pausedUntil : null, _pausedUntilRestart,
+            _usb?.Scans, _usb is not null, _updater?.StatusText ?? (_settings.AutoUpdateEnabled ? "" : "kapalı"),
+            Jobs.ActiveCount + (_usb?.Scans.Count(u => !u.Done) ?? 0),
+            _manualUpdate, _updater?.BusyVersion, _updater?.Installing ?? false);
     }
 
     private int SafeQuarantineCount()
@@ -352,6 +389,13 @@ public sealed class ProtectionEngine : IAsyncDisposable
             {
                 case IpcCommands.Status:
                     return IpcResponse.Success(GetStatus());
+
+                case IpcCommands.AppUpdate:
+                {
+                    if (!isAdmin) return IpcResponse.NeedsAdmin();
+                    if (_updater is null) return IpcResponse.Fail("Güncelleyici yalnızca servis olarak (yönetici yetkisiyle) çalışır.");
+                    return IpcResponse.Success(await _updater.CheckAsync(ct));
+                }
 
                 case IpcCommands.History:
                     return IpcResponse.Success(Handler.ReadHistory(int.TryParse(req.Arg("max"), out var m) ? m : 200));
@@ -443,7 +487,12 @@ public sealed class ProtectionEngine : IAsyncDisposable
                 {
                     if (UpdateInProgress) return IpcResponse.Success("Güncelleme zaten sürüyor.");
                     var kind = req.Arg("kind") == "full" ? UpdateKind.Full : UpdateKind.Auto;
-                    _ = Task.Run(() => UpdateAsync(kind, CancellationToken.None), CancellationToken.None);
+                    _manualUpdate = true;
+                    _ = Task.Run(async () =>
+                    {
+                        try { await UpdateAsync(kind, CancellationToken.None); }
+                        finally { _manualUpdate = false; }
+                    }, CancellationToken.None);
                     return IpcResponse.Success("Güncelleme başlatıldı.");
                 }
 
@@ -453,7 +502,7 @@ public sealed class ProtectionEngine : IAsyncDisposable
                     return IpcResponse.Success(new SettingsView(s.RealTimeEnabled, s.ProcessGuardEnabled, s.ThreatAction,
                         s.UpdateIntervalMinutes, s.WatchedFolders, Settings.DefaultWatchedFolders(),
                         !string.IsNullOrEmpty(s.EffectiveAuthKey), DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode,
-                        Exclusions: s.Exclusions));
+                        Exclusions: s.Exclusions, UsbScanEnabled: s.UsbScanEnabled, AutoUpdateEnabled: s.AutoUpdateEnabled));
                 }
 
                 case IpcCommands.ScanStart:
@@ -497,6 +546,8 @@ public sealed class ProtectionEngine : IAsyncDisposable
                     s.UpdateIntervalMinutes = view.UpdateIntervalMinutes <= 0 ? 0 : Math.Clamp(view.UpdateIntervalMinutes, 5, 24 * 60); // 0 = otomatik güncelleme kapalı
                     s.WatchedFolders = [.. view.WatchedFolders.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim())];
                     if (!string.IsNullOrWhiteSpace(view.NewAuthKey)) s.AbuseChAuthKey = view.NewAuthKey.Trim();
+                    s.UsbScanEnabled = view.UsbScanEnabled;
+                    s.AutoUpdateEnabled = view.AutoUpdateEnabled;
                     var oldExclusions = s.Exclusions;
                     if (view.Exclusions is { } ex)
                     {
@@ -512,8 +563,8 @@ public sealed class ProtectionEngine : IAsyncDisposable
                         _log.LogWarning("Tarama dışında bırakılanlar değişti: {List}", s.Exclusions.Count == 0 ? "(yok)" : string.Join("; ", s.Exclusions));
                         Holder.Reload();
                     }
-                    _log.LogWarning("Ayarlar değiştirildi: gerçek zamanlı={RT}, süreç={PG}, eylem={Action}",
-                        s.RealTimeEnabled, s.ProcessGuardEnabled, s.ThreatAction);
+                    _log.LogWarning("Ayarlar değiştirildi: gerçek zamanlı={RT}, süreç={PG}, USB={Usb}, otomatik güncelleme={AU}, eylem={Action}",
+                        s.RealTimeEnabled, s.ProcessGuardEnabled, s.UsbScanEnabled, s.AutoUpdateEnabled, s.ThreatAction);
                     await ApplySettingsAsync();
                     return IpcResponse.Success();
                 }
@@ -552,6 +603,8 @@ public sealed class ProtectionEngine : IAsyncDisposable
         if (_monitor is not null) await _monitor.StopAsync();
         _monitor?.Dispose();
         _guard?.Dispose();
+        _usb?.Dispose();
+        if (_updater is not null) await _updater.DisposeAsync();
         Jobs.CancelAll();
         if (_deep is not null) await _deep.DisposeAsync();
     }

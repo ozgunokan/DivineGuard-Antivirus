@@ -19,6 +19,8 @@ param(
     [switch]$SkipEngine,
     # Kurulumdan sonra arayüzü açma (kurulum programı yeniden başlatma istediği için; arayüz açılışta tepsiden başlar).
     [switch]$NoLaunch,
+    # Otomatik güncellemede (servis, SYSTEM olarak): arayüzü oturum açmış her kullanıcıda yeniden başlat.
+    [switch]$RelaunchTray,
     # Değişiklik listesini onaylamadan kur (otomatik kurulum için).
     [switch]$Yes
 )
@@ -323,3 +325,18 @@ Set-ItemProperty $uninstallKey -Name NoRepair -Value 1 -Type DWord
 
 # Arayüzü yönetici olmadan, normal kullanıcı olarak aç (explorer üzerinden).
 if (-not $NoLaunch) { Start-Process explorer.exe "`"$app`"" }
+if ($RelaunchTray) {
+    # SYSTEM kullanıcı oturumunda doğrudan program açamaz: "Kullanıcılar" grubu için tek seferlik bir görev, arayüzü
+    # oturum açmış her kullanıcının kendi oturumunda (yönetici yetkisi olmadan) başlatır.
+    $task = 'DivineGuard-Arayuz-Yeniden'
+    try {
+        $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+        Register-ScheduledTask -TaskName $task -Action (New-ScheduledTaskAction -Execute $app -Argument '--tray') -Principal $principal `
+            -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0) -Force | Out-Null
+        Start-ScheduledTask -TaskName $task
+        Start-Sleep 5
+        Write-Host "Arayüz açık oturumlarda yeniden başlatıldı."
+    }
+    catch { Write-Warning "Arayüz yeniden başlatılamadı (bir sonraki oturum açılışında başlar): $($_.Exception.Message)" }
+    finally { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
+}

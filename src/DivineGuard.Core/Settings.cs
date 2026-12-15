@@ -42,6 +42,12 @@ public sealed class Settings
     /// </summary>
     public List<string> Exclusions { get; set; } = [];
 
+    /// <summary>USB bellek ya da USB disk takılınca bütün sürücüyü tara.</summary>
+    public bool UsbScanEnabled { get; set; } = true;
+
+    /// <summary>Yeni DivineGuard sürümlerini (imzası doğrulanarak) kendiliğinden indirip kur.</summary>
+    public bool AutoUpdateEnabled { get; set; } = true;
+
     /// <summary>Tehdit bulununca ne yapılsın.</summary>
     public ThreatAction ThreatAction { get; set; } = ThreatAction.Quarantine;
 
