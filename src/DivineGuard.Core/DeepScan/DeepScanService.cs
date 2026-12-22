@@ -29,11 +29,18 @@ public sealed class DeepScanService : IAsyncDisposable
     private volatile bool _ready;
     private string _loadedStamp = "";
     private DeepScanMode _mode;
+    private readonly string? _mirror;
+
+    /// <summary>Aynadan inen günlük veritabanı bundan eskiyse ayna güncel sayılmaz (ClamAV günde birkaç kez yayınlar).</summary>
+    internal static readonly TimeSpan MirrorMaxAge = TimeSpan.FromHours(36);
 
     /// <param name="ruleDirs">YARA kural klasörleri (hazır kurallar ve kullanıcının kendi kuralları). Yalnızca
     /// yöneticilerin yazabildiği klasörler olmalı: kural eklemek, istenen dosyayı karantinaya aldırmak demektir.</param>
-    public DeepScanService(string installDir, string dataDir, DeepScanMode mode, Action<string> log, IReadOnlyList<string>? ruleDirs = null)
+    /// <param name="mirror">İmza aynası adresi (<see cref="Updates.SignatureMirror"/>); null: doğrudan ClamAV.</param>
+    public DeepScanService(string installDir, string dataDir, DeepScanMode mode, Action<string> log, IReadOnlyList<string>? ruleDirs = null,
+        string? mirror = null)
     {
+        _mirror = mirror;
         _installDir = installDir;
         _dataDir = dataDir;
         _ruleDirs = ruleDirs ?? [];
@@ -59,6 +66,8 @@ public sealed class DeepScanService : IAsyncDisposable
     public string DatabaseDir => Path.Combine(_dataDir, "db");
     public string TempDir => Path.Combine(_dataDir, "tmp");
     public string UpdateConf => Path.Combine(_dataDir, "update.conf");
+    /// <summary>Ayna kullanılamazsa: doğrudan ClamAV sunucuları.</summary>
+    public string DirectUpdateConf => Path.Combine(_dataDir, "update-direct.conf");
     private string? UpdaterExe => UpdaterNames.Select(n => Path.Combine(_installDir, n)).FirstOrDefault(File.Exists);
 
     public void Start()
@@ -96,7 +105,9 @@ public sealed class DeepScanService : IAsyncDisposable
         {
             Directory.CreateDirectory(DatabaseDir);
             CreatePrivateDirectory(TempDir);
-            File.WriteAllText(UpdateConf, BuildUpdateConf(DatabaseDir, Path.Combine(_dataDir, "update.log")), new UTF8Encoding(false));
+            var log = Path.Combine(_dataDir, "update.log");
+            File.WriteAllText(UpdateConf, BuildUpdateConf(DatabaseDir, log, _mirror is null ? null : Updates.SignatureMirror.ClamAvUrl(_mirror)), new UTF8Encoding(false));
+            File.WriteAllText(DirectUpdateConf, BuildUpdateConf(DatabaseDir, log), new UTF8Encoding(false));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -113,7 +124,7 @@ public sealed class DeepScanService : IAsyncDisposable
                 if (DeepScanEngine.DatabaseFiles(DatabaseDir, DeepScanMode.Light).Count == 0)
                 {
                     Set(DeepScanState.Downloading, "Derin tarama imzaları indiriliyor...");
-                    var err = await RunUpdaterAsync(ct);
+                    var err = await UpdateDatabaseAsync(ct);
                     nextUpdate = DateTimeOffset.Now + UpdateInterval;
                     if (DeepScanEngine.DatabaseFiles(DatabaseDir, DeepScanMode.Light).Count == 0)
                         throw new InvalidOperationException("İmzalar indirilemedi: " + err);
@@ -124,7 +135,7 @@ public sealed class DeepScanService : IAsyncDisposable
                 if (DateTimeOffset.Now >= nextUpdate)
                 {
                     nextUpdate = DateTimeOffset.Now + UpdateInterval;
-                    var err = await RunUpdaterAsync(ct);
+                    var err = await UpdateDatabaseAsync(ct);
                     if (err is not null)
                     {
                         // Geçici hatalarda (sunucu yoğun; eski veritabanı dosyası kısa süre kilitli, ör. kurulum sırasında
@@ -184,23 +195,68 @@ public sealed class DeepScanService : IAsyncDisposable
         DeepScanEngine.DatabaseFiles(DatabaseDir, DeepScanMode.Full).Concat(DeepScanEngine.RuleFiles(_ruleDirs))
             .Select(f => $"{f}:{File.GetLastWriteTimeUtc(f).Ticks}"));
 
-    internal static string BuildUpdateConf(string dbDir, string logFile) => $"""
+    /// <param name="mirrorUrl">Verilirse imzalar bu adresten (PrivateMirror) iner; dosyalar yine Cisco imzalıdır.</param>
+    internal static string BuildUpdateConf(string dbDir, string logFile, string? mirrorUrl = null) => $"""
         # DivineGuard tarafından oluşturuldu; her açılışta yeniden yazılır.
         DatabaseDirectory {dbDir}
         UpdateLogFile {logFile}
         LogFileMaxSize 5M
         LogTime yes
-        DatabaseMirror database.clamav.net
+        {(mirrorUrl is null ? "DatabaseMirror database.clamav.net" : "PrivateMirror " + mirrorUrl)}
         ConnectTimeout 30
         ReceiveTimeout 0
 
         """;
 
+    /// <summary>
+    /// İmzaları günceller: önce aynadan, ayna hata verirse ya da oradaki günlük veritabanı eskiyse doğrudan ClamAV'dan.
+    /// Başarılıysa null, değilse hata metni.
+    /// </summary>
+    private async Task<string?> UpdateDatabaseAsync(CancellationToken ct)
+    {
+        if (_mirror is null) return await RunUpdaterAsync(UpdateConf, ct);
+        var err = await RunUpdaterAsync(UpdateConf, ct);
+        var built = DailyBuildTime(DatabaseDir);
+        if (err is null && built is { } b && DateTimeOffset.UtcNow - b < MirrorMaxAge) return null;
+        _log(err is not null
+            ? $"Derin tarama imzaları aynadan alınamadı ({err}); doğrudan ClamAV'dan indiriliyor."
+            : $"Aynadaki derin tarama imzaları eski ({built?.ToLocalTime():dd.MM HH:mm}); doğrudan ClamAV'dan indiriliyor.");
+        return await RunUpdaterAsync(DirectUpdateConf, ct);
+    }
+
+    /// <summary>
+    /// Günlük veritabanının (daily.cvd/.cld) yayınlanma zamanı. Dosyanın 512 baytlık başlığı
+    /// "ClamAV-VDB:tarih:sürüm:imza:...:yapılış zamanı (Unix)" biçimindedir. Okunamazsa null.
+    /// </summary>
+    internal static DateTimeOffset? DailyBuildTime(string dbDir)
+    {
+        DateTimeOffset? best = null;
+        foreach (var name in new[] { "daily.cld", "daily.cvd" })
+        {
+            var f = Path.Combine(dbDir, name);
+            try
+            {
+                if (!File.Exists(f)) continue;
+                var head = new byte[512];
+                using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    if (fs.ReadAtLeast(head, head.Length, throwOnEndOfStream: false) < head.Length) continue;
+                var parts = Encoding.ASCII.GetString(head).TrimEnd('\0', ' ').Split(':');
+                if (parts.Length > 8 && parts[0] == "ClamAV-VDB" && long.TryParse(parts[8].Trim(), out var unix))
+                {
+                    var t = DateTimeOffset.FromUnixTimeSeconds(unix);
+                    if (best is null || t > best) best = t;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) { }
+        }
+        return best;
+    }
+
     /// <summary>Güncelleyiciyi gizli çalıştırır. Başarılıysa null, değilse hata metni.</summary>
-    private async Task<string?> RunUpdaterAsync(CancellationToken ct)
+    private async Task<string?> RunUpdaterAsync(string conf, CancellationToken ct)
     {
         LastUpdateCheck = DateTimeOffset.Now;
-        var psi = new ProcessStartInfo(UpdaterExe!, $"--config-file=\"{UpdateConf}\"")
+        var psi = new ProcessStartInfo(UpdaterExe!, $"--config-file=\"{conf}\"")
         {
             WorkingDirectory = _installDir,
             UseShellExecute = false,

@@ -111,7 +111,7 @@ public class UpdaterTests
     public async Task Full_update_falls_back_to_recent_list_when_full_download_fails()
     {
         using var env = new TempEnv();
-        new Settings { AbuseChAuthKey = "test-key" }.Save(env.Paths);
+        new Settings { AbuseChAuthKey = "test-key", SignatureServer = "" }.Save(env.Paths);
         var csv = """
             # "first_seen_utc","sha256_hash","md5_hash","sha1_hash","reporter","file_name","file_type_guess","mime_type","signature"
             "2026-12-12 10:00:00", "094fd325049b8a9cf6d3e5ef2a6d4cc6a567d7d49c35f8bb8dd9e3c6acf3d78d", "x", "y", "r", "a.exe", "exe", "m", "Remcos"
@@ -134,7 +134,7 @@ public class UpdaterTests
     public async Task Recent_list_rate_limit_stops_all_requests_until_it_expires()
     {
         using var env = new TempEnv();
-        new Settings { AbuseChAuthKey = "test-key" }.Save(env.Paths);
+        new Settings { AbuseChAuthKey = "test-key", SignatureServer = "" }.Save(env.Paths);
         int requests = 0;
         var handler = new RoutingHandler(_ =>
         {
@@ -163,7 +163,7 @@ public class UpdaterTests
     {
         // abuse.ch tam listeyi anahtar başına sıkı sınırlıyor (Retry-After ~13 saat); son 48 saat listesi ayrı sınırlı.
         using var env = new TempEnv();
-        new Settings { AbuseChAuthKey = "test-key" }.Save(env.Paths);
+        new Settings { AbuseChAuthKey = "test-key", SignatureServer = "" }.Save(env.Paths);
         var csv = "\"2026-12-12\", \"094fd325049b8a9cf6d3e5ef2a6d4cc6a567d7d49c35f8bb8dd9e3c6acf3d78d\""u8.ToArray();
         var asked = new List<string>();
         var handler = new RoutingHandler(req =>
@@ -202,7 +202,7 @@ public class UpdaterTests
     {
         // 0.2.6 ve öncesi: tam liste 429'u genel sınır olarak yazılmıştı ve son 48 saat de engelleniyordu.
         using var env = new TempEnv();
-        new Settings { AbuseChAuthKey = "test-key" }.Save(env.Paths);
+        new Settings { AbuseChAuthKey = "test-key", SignatureServer = "" }.Save(env.Paths);
         var now = DateTimeOffset.UtcNow;
         Directory.CreateDirectory(env.Paths.SignaturesDir);
         var t = now.AddMinutes(-30).ToString("O");
@@ -225,7 +225,7 @@ public class UpdaterTests
     public async Task Failed_full_attempt_is_not_retried_within_24_hours()
     {
         using var env = new TempEnv();
-        new Settings { AbuseChAuthKey = "test-key" }.Save(env.Paths);
+        new Settings { AbuseChAuthKey = "test-key", SignatureServer = "" }.Save(env.Paths);
         var csv = "\"2026-12-12\", \"094fd325049b8a9cf6d3e5ef2a6d4cc6a567d7d49c35f8bb8dd9e3c6acf3d78d\""u8.ToArray();
         var asked = new List<string>();
         var handler = new RoutingHandler(req =>

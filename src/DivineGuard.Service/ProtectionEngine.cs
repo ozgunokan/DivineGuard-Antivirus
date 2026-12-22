@@ -163,7 +163,8 @@ public sealed class ProtectionEngine : IAsyncDisposable
             if (_settings.DeepScanEnabled && _deep is null)
             {
                 _deep = new DeepScanService(_engineInstallDir, _paths.EngineDataDir, _settings.DeepScanMode, m => _log.LogWarning("{Message}", m),
-                    [DivineGuardPaths.BundledRulesDir(_engineInstallDir), _paths.RulesDir]);
+                    [DivineGuardPaths.BundledRulesDir(_engineInstallDir), _paths.RulesDir],
+                    DivineGuard.Core.Updates.SignatureMirror.Resolve(_settings));
                 _deep.StateChanged += OnDeepStateChanged;
                 _deep.Start();
             }

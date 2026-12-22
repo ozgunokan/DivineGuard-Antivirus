@@ -1,0 +1,179 @@
+# İmza aynası: MalwareBazaar listelerini (saatte bir son 48 saat, günde bir tam liste) ve ClamAV veritabanını
+# (4 saatte bir, Cisco'nun resmi aracı cvdupdate ile) çekip Altare'deki sandbox'a (Caddy dosya sunucusu) yükler. DivineGuard
+# bilgisayarları abuse.ch anahtarı olmadan buradan indirir; ayna ulaşılamazsa ya da eskiyse doğrudan indirir.
+#
+# Güven: ClamAV dosyaları Cisco imzalıdır, DivineGuard'ın güncelleyicisi bunu kendisi doğrular. MalwareBazaar
+# dosyalarının özetleri index.json'da durur; index.json SIGNATURES_SIGNING_KEY ile imzalanır (sürüm imzalama
+# anahtarından ayrı bir anahtar). Sunucuya yazabilen biri sahte imza ekleyemez, eski listeyi yeni gibi sunamaz.
+#
+# Gerekli sırlar (GitHub > Settings > Secrets and variables > Actions):
+#   ABUSECH_AUTH_KEY        abuse.ch Auth-Key
+#   SIGNATURES_SIGNING_KEY  aynanın ECDSA P-256 gizli anahtarı (PEM)
+#   MIRROR_SSH_KEY          sandbox'a yükleme anahtarı. Altare'nin SSH sunucusu anahtar kısıtlamalarını (command=)
+#                           uygulamadığı için sandbox'ta tam yetkilidir: yalnızca bu sırda durur. Sızsa bile DivineGuard'a
+#                           sahte imza verilemez (liste SIGNATURES_SIGNING_KEY ile imzalı), en fazla ayna bozulur.
+name: Signatures
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Tam MalwareBazaar listesini ve ClamAV veritabanını şimdi çek'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write   # zamanlanmış iş akışı 60 gün etkinliksiz depoda kapanmasın (aşağıda)
+
+concurrency:
+  group: signatures
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'ozgunokan/DivineGuard-Antivirus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      MIRROR_URL: https://divineguard-sign.go.altare.global
+      MIRROR_SSH: root@cz-prg03.altare.global
+      MIRROR_SSH_PORT: '25519'
+      # Sandbox'ın SSH kimliği: başka bir sunucuya yanlışlıkla (ya da araya girilerek) yüklenmesin.
+      MIRROR_HOST_KEY: '[cz-prg03.altare.global]:25519 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINzoa1GU7l789ZgWT+kXD9YpJFpCD8ch8wPZq7kd9Dna'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ayarları kontrol et
+        run: |
+          for v in ABUSECH_AUTH_KEY SIGNATURES_SIGNING_KEY MIRROR_SSH_KEY; do
+            [ -n "${!v}" ] || { echo "::error::$v sırrı ayarlı değil (dosyanın başındaki listeye bakın)"; exit 1; }
+          done
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$MIRROR_SSH_KEY" > ~/.ssh/ayna && chmod 600 ~/.ssh/ayna
+          printf '%s\n' "$MIRROR_HOST_KEY" > ~/.ssh/known_hosts
+          printf 'Host ayna\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile ~/.ssh/ayna\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ConnectTimeout 30\n' \
+            "${MIRROR_SSH#*@}" "${MIRROR_SSH%@*}" "$MIRROR_SSH_PORT" > ~/.ssh/config
+        env:
+          ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+          SIGNATURES_SIGNING_KEY: ${{ secrets.SIGNATURES_SIGNING_KEY }}
+          MIRROR_SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
+
+      # Önceki çalıştırmanın durumu: ClamAV veritabanı (yalnızca değişen dosyalar iner) ve son tam listenin kaydı.
+      # Durum sunucudan değil önbellekten okunur: sunucudaki bir değişikliği yeniden imzalamamalıyız.
+      - uses: actions/cache@v4
+        with:
+          path: state
+          key: signatures-${{ github.run_id }}
+          restore-keys: signatures-
+
+      - name: Bu çalıştırmada neler çekilecek
+        id: plan
+        run: |
+          mkdir -p state/clamav state/mb
+          hour=$(date -u +%H)
+          full=false; clam=false
+          # Tam liste günde bir (abuse.ch sık denemeyi saatlerce engelliyor). Hiç yoksa en fazla 6 saatte bir dene.
+          last=$(cat state/mb/full-attempt 2>/dev/null || echo 0)
+          if [ "${{ inputs.full }}" = "true" ] || [ "$hour" = "02" ] || { [ ! -f state/mb/full.json ] && [ $(( $(date +%s) - last )) -gt 21600 ]; }; then
+            full=true; date +%s > state/mb/full-attempt
+          fi
+          if [ "${{ inputs.full }}" = "true" ] || [ ! -f state/clamav/main.cvd ] || [ $((10#$hour % 4)) = 1 ]; then clam=true; fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"; echo "clam=$clam" >> "$GITHUB_OUTPUT"
+          echo "Tam liste: $full, ClamAV: $clam"
+
+      - name: MalwareBazaar son 48 saat
+        env:
+          KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+        run: |
+          mkdir -p out
+          curl -fsS --retry 3 --max-time 300 -o out/recent.csv "https://mb-api.abuse.ch/v2/files/exports/$KEY/recent.csv" \
+            || { echo "::error::recent.csv indirilemedi"; exit 1; }
+          n=$(grep -cE '[0-9a-f]{64}' out/recent.csv || true)
+          [ "$n" -gt 0 ] || { echo "::error::recent.csv içinde imza yok: $(head -c 200 out/recent.csv)"; exit 1; }
+          echo "recent.csv: $n imza"
+          jq -n --arg sha "$(sha256sum out/recent.csv | cut -d' ' -f1)" --argjson size "$(stat -c%s out/recent.csv)" \
+            --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{sha256:$sha,size:$size,updated:$t}' > state/mb/recent.json
+
+      - name: MalwareBazaar tam liste
+        if: steps.plan.outputs.full == 'true'
+        continue-on-error: true   # abuse.ch tam listeyi sık sınırlıyor; önceki tam liste aynada kalır
+        env:
+          KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+        run: |
+          curl -fsS --retry 2 --max-time 1500 -o out/full.csv.zip "https://mb-api.abuse.ch/v2/files/exports/$KEY/full.csv.zip" \
+            || { echo "::warning::full.csv.zip indirilemedi (sınır olabilir); önceki tam liste kullanılıyor"; rm -f out/full.csv.zip; exit 1; }
+          n=$(unzip -p out/full.csv.zip | grep -cE '[0-9a-f]{64}' || true)
+          [ "$n" -gt 100000 ] || { echo "::warning::full.csv.zip beklenenden küçük ($n imza)"; rm -f out/full.csv.zip; exit 1; }
+          echo "full.csv.zip: $n imza"
+          jq -n --arg sha "$(sha256sum out/full.csv.zip | cut -d' ' -f1)" --argjson size "$(stat -c%s out/full.csv.zip)" \
+            --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{sha256:$sha,size:$size,updated:$t}' > state/mb/full.json.new
+
+      - name: ClamAV veritabanı
+        if: steps.plan.outputs.clam == 'true'
+        continue-on-error: true   # ClamAV sunucusu bazen yoğun; 4 saat sonra tekrar denenir
+        run: |
+          pip install --quiet cvdupdate
+          cvd config set --dbdir "$PWD/state/clamav" --logdir "$PWD/state/cvd-logs"
+          cvd update
+          ls -la state/clamav
+
+      - name: Listeyi oluştur
+        run: |
+          if [ -f state/mb/full.json.new ]; then mv -f state/mb/full.json.new state/mb/full.json; fi
+          if [ -f state/mb/full.json ]; then
+            jq -c -n --slurpfile r state/mb/recent.json --slurpfile f state/mb/full.json '{format:1,files:{"recent.csv":$r[0],"full.csv.zip":$f[0]}}' > out/index.json
+          else
+            jq -c -n --slurpfile r state/mb/recent.json '{format:1,files:{"recent.csv":$r[0]}}' > out/index.json
+          fi
+          cat out/index.json
+
+      - name: Listeyi imzala
+        shell: pwsh
+        env:
+          SIGNATURES_SIGNING_KEY: ${{ secrets.SIGNATURES_SIGNING_KEY }}
+        run: |
+          $bytes = [IO.File]::ReadAllBytes("$PWD/out/index.json")
+          $key = [System.Security.Cryptography.ECDsa]::Create()
+          $key.ImportFromPem($env:SIGNATURES_SIGNING_KEY)
+          $sig = $key.SignData($bytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+          [IO.File]::WriteAllBytes("$PWD/out/index.json.sig", $sig)
+          # DivineGuard içindeki açık anahtarla doğrula: anahtar yanlışsa hiçbir şey yüklenmesin.
+          $pub = ([regex]::Match((Get-Content src/DivineGuard.Core/Updates/SignatureMirror.cs -Raw), '-----BEGIN PUBLIC KEY-----[\s\S]+?-----END PUBLIC KEY-----').Value -split "`n" | ForEach-Object Trim) -join "`n"
+          if (-not $pub) { throw 'SignatureMirror.cs içinde açık anahtar yok.' }
+          $check = [System.Security.Cryptography.ECDsa]::Create(); $check.ImportFromPem($pub)
+          if (-not $check.VerifyData($bytes, $sig, [System.Security.Cryptography.HashAlgorithmName]::SHA256)) { throw 'İmza DivineGuard içindeki açık anahtarla doğrulanamadı (SIGNATURES_SIGNING_KEY yanlış anahtar).' }
+          Write-Host "Liste imzalandı ve doğrulandı."
+
+      - name: Sunucuya yükle
+        run: |
+          # Sandbox yeniden başladıysa dosya sunucusu kapanmıştır: aç.
+          ssh ayna /usr/local/bin/imza-sunucu
+          mkdir -p out/mb && cp out/recent.csv out/mb/
+          if [ -f out/full.csv.zip ]; then cp out/full.csv.zip out/mb/; fi
+          # rsync her dosyayı geçici adla yazıp sonunda yerine koyar. Önce veriler, en son imzalı liste.
+          if [ -f state/clamav/main.cvd ]; then
+            rsync -rt --delete --delay-updates --exclude '*.json' state/clamav/ ayna:/srv/imza/clamav/
+          fi
+          rsync -rt --delay-updates out/mb/ ayna:/srv/imza/malwarebazaar/
+          rsync -t --delay-updates out/index.json out/index.json.sig ayna:/srv/imza/malwarebazaar/
+
+      - name: Herkese açık adresten kontrol et
+        run: |
+          curl -fsS --retry 3 -o /tmp/index.json "$MIRROR_URL/malwarebazaar/index.json"
+          cmp /tmp/index.json out/index.json && echo "Ayna güncel: $MIRROR_URL"
+          curl -fsS -o /dev/null -r 0-511 "$MIRROR_URL/clamav/daily.cvd" && echo "ClamAV dosyaları erişilebilir." \
+            || echo "::warning::clamav/daily.cvd herkese açık adreste görünmüyor"
+
+      # GitHub, 60 gün etkinlik olmayan herkese açık depolarda zamanlanmış iş akışlarını kapatır. Haftada bir
+      # iş akışını yeniden etkinleştirerek sayacı sıfırla.
+      - name: Zamanlamayı açık tut
+        if: github.event_name == 'schedule' && github.run_attempt == 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%u%H)" = "103" ]; then
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/signatures.yml/enable" && echo "Zamanlama yenilendi."
+          fi

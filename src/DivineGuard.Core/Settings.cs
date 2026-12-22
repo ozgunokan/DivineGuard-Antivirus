@@ -9,6 +9,12 @@ public sealed class Settings
     /// <summary>abuse.ch Auth-Key (ücretsiz: https://auth.abuse.ch/). MalwareBazaar indirmeleri için gerekli.</summary>
     public string? AbuseChAuthKey { get; set; }
 
+    /// <summary>
+    /// İmza aynası adresi (https). Boş bırakılırsa (null) DivineGuard'ın kendi aynası, "" yazılırsa ayna kapalı:
+    /// imzalar doğrudan abuse.ch ve ClamAV'dan iner. Ayna ulaşılamazsa ya da güncel değilse de doğrudan indirilir.
+    /// </summary>
+    public string? SignatureServer { get; set; }
+
     /// <summary>Kaç günde bir tam liste yeniden indirilsin (arada sadece son 48 saat çekilir).</summary>
     public int FullRefreshDays { get; set; } = 7;
 

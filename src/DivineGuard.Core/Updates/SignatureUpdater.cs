@@ -47,15 +47,19 @@ public sealed class SignatureUpdater
     private readonly DivineGuardPaths _paths;
     private readonly HttpClient _http;
     private readonly TimeProvider _time;
+    private readonly string _mirrorKey;
 
     /// <summary>Kesintiden sonra bekleme süresinin birimi (testlerde kısaltılır).</summary>
     internal TimeSpan RetryDelayUnit { get; set; } = TimeSpan.FromSeconds(2);
 
-    public SignatureUpdater(DivineGuardPaths paths, HttpClient? http = null, TimeProvider? time = null)
+    /// <param name="mirrorPublicKeyPem">İmza aynasının açık anahtarı (testler kendi anahtarını verir).</param>
+    public SignatureUpdater(DivineGuardPaths paths, HttpClient? http = null, TimeProvider? time = null,
+        string mirrorPublicKeyPem = SignatureMirror.PublicKeyPem)
     {
         _paths = paths;
         _http = http ?? CreateHttpClient();
         _time = time ?? TimeProvider.System;
+        _mirrorKey = mirrorPublicKeyPem;
     }
 
     public static HttpClient CreateHttpClient()
@@ -77,10 +81,27 @@ public sealed class SignatureUpdater
         var manifest = SignatureManifest.Load(_paths);
         var now = _time.GetUtcNow();
 
+        // Önce imza aynası: anahtar gerekmez, abuse.ch'nin istek sınırına takılmaz. Olmazsa doğrudan abuse.ch.
+        string? mirrorError = null;
+        if (SignatureMirror.Resolve(settings, _mirrorKey) is { } mirror)
+        {
+            var mr = await MirrorUpdateAsync(mirror, kind, settings, manifest, now, progress, ct);
+            if (mr.Status != UpdateStatus.Failed) return mr;
+            mirrorError = mr.Message;
+        }
+
         var key = settings.EffectiveAuthKey?.Trim();
         if (string.IsNullOrEmpty(key))
-            return new UpdateResult(UpdateStatus.NeedsAuthKey,
-                "abuse.ch Auth-Key gerekli. Ücretsiz anahtar: https://auth.abuse.ch/ — sonra: divineguard update --auth-key <ANAHTAR>");
+        {
+            if (mirrorError is null)
+                return new UpdateResult(UpdateStatus.NeedsAuthKey,
+                    "abuse.ch Auth-Key gerekli. Ücretsiz anahtar: https://auth.abuse.ch/ — sonra: divineguard update --auth-key <ANAHTAR>");
+            manifest.LastError = mirrorError;
+            manifest.Save(_paths);
+            return new UpdateResult(UpdateStatus.Failed, mirrorError + " Doğrudan indirmek için abuse.ch anahtarı yok.", 0,
+                HashDatabase.Load(_paths.BulkHashDb).Count);
+        }
+        if (mirrorError is not null) progress?.Report(mirrorError + " Doğrudan abuse.ch'den indiriliyor...");
 
         var db = HashDatabase.Load(_paths.BulkHashDb);
 
@@ -152,27 +173,11 @@ public sealed class SignatureUpdater
             List<(Hash256, string?)> items;
             await using (var fs = File.OpenRead(tmp))
                 items = full ? ReadZip(fs) : ReadCsv(fs);
-
-            if (items.Count == 0)
-                throw new InvalidDataException("İndirilen dosyada hiç imza bulunamadı (biçim değişmiş olabilir).");
-
-            int before = db.Count;
-            // Tam listede baştan kur (listeden çıkarılmış yanlış pozitifler de gider), son 48 saatte birleştir.
-            var updated = full ? HashDatabase.Create(items) : db.Merge(items);
-            updated.Save(_paths.BulkHashDb);
-
-            if (full) manifest.LastFullUpdate = now; else manifest.LastRecentUpdate = now;
-            manifest.LastError = null;
+            var r = Apply(full, items, db, manifest, now);
             manifest.RateLimitedUntil = null;
             if (full) manifest.FullRateLimitedUntil = null;
-            manifest.HashCount = updated.Count;
-            manifest.FamilyCount = updated.KnownFamilyCount;
             manifest.Save(_paths);
-
-            int added = Math.Max(0, updated.Count - before);
-            return new UpdateResult(UpdateStatus.Updated,
-                $"{(full ? "Tam liste" : "Son 48 saat")} yüklendi: {updated.Count:N0} imza, {updated.KnownFamilyCount:N0} zararlı ailesi.",
-                added, updated.Count);
+            return r;
         }
         catch (RateLimitedException rl)
         {
@@ -190,6 +195,87 @@ public sealed class SignatureUpdater
             manifest.LastError = msg;
             manifest.Save(_paths);
             return new UpdateResult(UpdateStatus.Failed, "Güncelleme başarısız: " + msg, 0, db.Count);
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>İndirilen imzaları veritabanına işler ve kaydı günceller (kaydı kaydetmek çağıranın işi).</summary>
+    private UpdateResult Apply(bool full, List<(Hash256, string?)> items, HashDatabase db, SignatureManifest manifest,
+        DateTimeOffset now, string source = "")
+    {
+        if (items.Count == 0)
+            throw new InvalidDataException("İndirilen dosyada hiç imza bulunamadı (biçim değişmiş olabilir).");
+
+        int before = db.Count;
+        // Tam listede baştan kur (listeden çıkarılmış yanlış pozitifler de gider), son 48 saatte birleştir.
+        var updated = full ? HashDatabase.Create(items) : db.Merge(items);
+        updated.Save(_paths.BulkHashDb);
+
+        if (full) manifest.LastFullUpdate = now; else manifest.LastRecentUpdate = now;
+        manifest.LastError = null;
+        manifest.HashCount = updated.Count;
+        manifest.FamilyCount = updated.KnownFamilyCount;
+
+        int added = Math.Max(0, updated.Count - before);
+        return new UpdateResult(UpdateStatus.Updated,
+            $"{(full ? "Tam liste" : "Son 48 saat")} yüklendi{source}: {updated.Count:N0} imza, {updated.KnownFamilyCount:N0} zararlı ailesi.",
+            added, updated.Count);
+    }
+
+    /// <summary>
+    /// İmza aynasından günceller. Aynanın imzalı listesi (index.json) doğrulanır; dosya listedeki SHA-256 ile aynı ve
+    /// yeterince yeni olmalı. Herhangi bir sorunda <see cref="UpdateStatus.Failed"/> döner, çağıran doğrudan abuse.ch'ye geçer.
+    /// </summary>
+    private async Task<UpdateResult> MirrorUpdateAsync(string mirror, UpdateKind kind, Settings settings, SignatureManifest manifest,
+        DateTimeOffset now, IProgress<string>? progress, CancellationToken ct)
+    {
+        var db = HashDatabase.Load(_paths.BulkHashDb);
+        bool fullWanted = db.Count == 0 || manifest.LastFullUpdate is null ||
+                          now - manifest.LastFullUpdate > TimeSpan.FromDays(Math.Max(1, settings.FullRefreshDays));
+        bool full = kind switch { UpdateKind.Full => true, UpdateKind.Recent => false, _ => fullWanted };
+        var last = full ? manifest.LastFullUpdate : manifest.LastRecentUpdate ?? manifest.LastFullUpdate;
+        if (last is not null && now - last < (full ? MinFullInterval : MinRecentInterval))
+            return new UpdateResult(UpdateStatus.UpToDate,
+                $"İmzalar güncel (son güncelleme {(now - last.Value).TotalMinutes:0} dk önce).", 0, db.Count);
+
+        var name = full ? "full.csv.zip" : "recent.csv";
+        var tmp = Path.Combine(_paths.SignaturesDir, "download-mirror.tmp");
+        try
+        {
+            progress?.Report("İmza aynası kontrol ediliyor...");
+            var indexUrl = SignatureMirror.MalwareBazaarUrl(mirror, "index.json");
+            var json = await _http.GetByteArrayAsync(indexUrl, ct);
+            var sig = await _http.GetByteArrayAsync(indexUrl + ".sig", ct);
+            var index = SignatureMirror.ReadIndex(json, sig, _mirrorKey);
+            if (!index.Files!.TryGetValue(name, out var entry))
+                throw new InvalidDataException($"İmza aynasında {name} yok.");
+            var maxAge = full ? SignatureMirror.FullMaxAge : SignatureMirror.RecentMaxAge;
+            if (now - entry.Updated > maxAge)
+                throw new InvalidDataException($"İmza aynası güncel değil ({name}: {entry.Updated.ToLocalTime():dd.MM HH:mm}).");
+
+            progress?.Report(full ? "Tam imza listesi aynadan indiriliyor..." : "Son 48 saatin imzaları aynadan indiriliyor...");
+            await DownloadAsync(SignatureMirror.MalwareBazaarUrl(mirror, name), tmp, progress, ct);
+
+            progress?.Report("İmzalar işleniyor...");
+            List<(Hash256, string?)> items;
+            await using (var fs = File.OpenRead(tmp))
+            {
+                if (!SignatureMirror.Matches(fs, entry))
+                    throw new InvalidDataException("Aynadan inen dosya aynanın imzalı listesiyle eşleşmiyor; kullanılmadı.");
+                items = full ? ReadZip(fs) : ReadCsv(fs);
+            }
+            var r = Apply(full, items, db, manifest, now, " (imza aynası)");
+            manifest.LastAttempt = now;
+            manifest.Save(_paths);
+            return r;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or RateLimitedException
+                                       or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            return new UpdateResult(UpdateStatus.Failed, "İmza aynası kullanılamadı: " + ex.Message, 0, db.Count);
         }
         finally
         {
