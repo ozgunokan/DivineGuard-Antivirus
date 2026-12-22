@@ -241,7 +241,6 @@ public sealed class SignatureUpdater
             return new UpdateResult(UpdateStatus.UpToDate,
                 $"İmzalar güncel (son güncelleme {(now - last.Value).TotalMinutes:0} dk önce).", 0, db.Count);
 
-        var name = full ? "full.csv.zip" : "recent.csv";
         var tmp = Path.Combine(_paths.SignaturesDir, "download-mirror.tmp");
         try
         {
@@ -250,6 +249,22 @@ public sealed class SignatureUpdater
             var json = await _http.GetByteArrayAsync(indexUrl, ct);
             var sig = await _http.GetByteArrayAsync(indexUrl + ".sig", ct);
             var index = SignatureMirror.ReadIndex(json, sig, _mirrorKey);
+
+            // Aynada güncel tam liste yoksa (abuse.ch tam listeyi sınırlamış olabilir) ve doğrudan indirecek anahtar da
+            // yoksa boş kalmayalım: aynadaki son 48 saati yükle. Tam liste bir sonraki güncellemede yine denenir.
+            string? fallbackNote = null;
+            if (full && kind == UpdateKind.Auto && string.IsNullOrEmpty(settings.EffectiveAuthKey?.Trim()) &&
+                !(index.Files!.TryGetValue("full.csv.zip", out var f) && now - f.Updated <= SignatureMirror.FullMaxAge))
+            {
+                full = false;
+                fallbackNote = " Aynada güncel tam liste yok; tam liste sonraki güncellemede yeniden denenecek.";
+                var lastRecent = manifest.LastRecentUpdate ?? manifest.LastFullUpdate;
+                if (lastRecent is not null && now - lastRecent < MinRecentInterval)
+                    return new UpdateResult(UpdateStatus.UpToDate,
+                        $"İmzalar güncel (son güncelleme {(now - lastRecent.Value).TotalMinutes:0} dk önce).", 0, db.Count);
+            }
+
+            var name = full ? "full.csv.zip" : "recent.csv";
             if (!index.Files!.TryGetValue(name, out var entry))
                 throw new InvalidDataException($"İmza aynasında {name} yok.");
             var maxAge = full ? SignatureMirror.FullMaxAge : SignatureMirror.RecentMaxAge;
@@ -268,6 +283,7 @@ public sealed class SignatureUpdater
                 items = full ? ReadZip(fs) : ReadCsv(fs);
             }
             var r = Apply(full, items, db, manifest, now, " (imza aynası)");
+            if (fallbackNote is not null) r = r with { Message = r.Message + fallbackNote };
             manifest.LastAttempt = now;
             manifest.Save(_paths);
             return r;

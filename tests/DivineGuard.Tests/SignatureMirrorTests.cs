@@ -107,6 +107,38 @@ public sealed class SignatureMirrorTests
     }
 
     [Fact]
+    public async Task First_run_without_full_list_on_mirror_loads_recent_from_mirror()
+    {
+        var (env, m, u) = Setup(withRecentDb: false);
+        using var _ = env;
+        m.Files.Remove("full.csv.zip"); // abuse.ch tam listeyi sınırlamış, aynada yok
+        var r = await u.UpdateAsync();
+        Assert.Equal(UpdateStatus.Updated, r.Status);
+        Assert.Contains("tam liste sonraki güncellemede", r.Message);
+        Assert.Contains("ayna.test/malwarebazaar/recent.csv", m.Asked);
+        Assert.DoesNotContain(m.Asked, a => a.StartsWith("mb-api.abuse.ch"));
+        var man = SignatureManifest.Load(env.Paths);
+        Assert.Null(man.LastFullUpdate); // tam liste bir sonraki güncellemede yine istenir
+        Assert.NotNull(man.LastRecentUpdate);
+
+        // Hemen ardından gelen güncelleme son 48 saati yeniden indirmez.
+        m.Asked.Clear();
+        Assert.Equal(UpdateStatus.UpToDate, (await u.UpdateAsync()).Status);
+        Assert.DoesNotContain("ayna.test/malwarebazaar/recent.csv", m.Asked);
+    }
+
+    [Fact]
+    public async Task Missing_full_list_on_mirror_uses_abuse_ch_when_a_key_exists()
+    {
+        var (env, m, u) = Setup(authKey: "test-key", withRecentDb: false);
+        using var _ = env;
+        m.Files.Remove("full.csv.zip");
+        var r = await u.UpdateAsync();
+        Assert.Contains(m.Asked, a => a.StartsWith("mb-api.abuse.ch"));
+        Assert.DoesNotContain("ayna.test/malwarebazaar/recent.csv", m.Asked);
+    }
+
+    [Fact]
     public async Task Bad_index_signature_falls_back_to_abuse_ch()
     {
         var (env, m, u) = Setup(authKey: "test-key");
