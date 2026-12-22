@@ -103,8 +103,18 @@ jobs:
         env:
           KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
         run: |
-          curl -fsS --retry 2 --max-time 1500 -o out/full.csv.zip "https://mb-api.abuse.ch/v2/files/exports/$KEY/full.csv.zip" \
-            || { echo "::warning::full.csv.zip indirilemedi (sınır olabilir); önceki tam liste kullanılıyor"; rm -f out/full.csv.zip; exit 1; }
+          # abuse.ch uzun indirmeleri ~30 saniyede kesiyor: kaldığı yerden (HTTP Range) devam et.
+          f=out/full.csv.zip; url="https://mb-api.abuse.ch/v2/files/exports/$KEY/full.csv.zip"; rm -f "$f"; ok=
+          for i in $(seq 1 100); do
+            rc=0; code=$(curl -sS --http1.1 -C - --max-time 600 -o "$f" -w '%{http_code}' "$url") || rc=$?
+            if [ "$rc" = 0 ] && { [ "$code" = 200 ] || [ "$code" = 206 ]; }; then ok=1; break; fi
+            case "$code" in 401|403|404|429) echo "abuse.ch HTTP $code"; break;; esac
+            echo "Bağlantı kesildi (curl $rc, HTTP $code, $(stat -c%s "$f" 2>/dev/null || echo 0) bayt); kaldığı yerden devam ediliyor."
+            sleep 2
+          done
+          [ -n "$ok" ] && unzip -tq "$f" >/dev/null \
+            || { echo "::warning::full.csv.zip indirilemedi (sınır olabilir); önceki tam liste kullanılıyor"; rm -f "$f"; exit 1; }
+          echo "full.csv.zip indi: $(stat -c%s "$f") bayt, $i deneme"
           n=$(unzip -p out/full.csv.zip | grep -cE '[0-9a-f]{64}' || true)
           [ "$n" -gt 100000 ] || { echo "::warning::full.csv.zip beklenenden küçük ($n imza)"; rm -f out/full.csv.zip; exit 1; }
           echo "full.csv.zip: $n imza"
