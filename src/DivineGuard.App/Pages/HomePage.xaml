@@ -6,7 +6,7 @@
             <TextBlock Text="Genel Bakış" Style="{StaticResource H1}" />
             <TextBlock x:Name="Greeting" Text="Bilgisayarınızın koruma durumu" Style="{StaticResource MutedText}" Margin="0,4,0,22" />
 
-            <!-- Uyarı şeridi (anahtar yok, servis yok, koruma kapalı) -->
+            <!-- Uyarı şeridi (servis yok, koruma kapalı, veritabanı boş) -->
             <Border x:Name="Banner" Visibility="Collapsed" Background="#2B2412" BorderBrush="#5C4A1C" BorderThickness="1"
                     CornerRadius="10" Padding="16,12" Margin="0,0,0,18">
                 <DockPanel>

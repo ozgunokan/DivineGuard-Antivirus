@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -18,6 +17,23 @@ public partial class SettingsPage : UserControl, IPage
     {
         _state = state;
         InitializeComponent();
+        TabProtection.IsChecked = true;
+    }
+
+    /// <summary>Sekmeyi açar: protection, deep, folders, updates.</summary>
+    public void ShowTab(string tab)
+    {
+        var rb = tab switch { "deep" => TabDeep, "folders" => TabFolders, "updates" => TabUpdates, _ => TabProtection };
+        if (rb.IsChecked == true) Tab_Checked(rb, new RoutedEventArgs()); else rb.IsChecked = true;
+    }
+
+    private void Tab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PanelProtection is null) return; // InitializeComponent sırasında
+        PanelProtection.Visibility = sender == TabProtection ? Visibility.Visible : Visibility.Collapsed;
+        PanelDeep.Visibility = sender == TabDeep ? Visibility.Visible : Visibility.Collapsed;
+        PanelFolders.Visibility = sender == TabFolders ? Visibility.Visible : Visibility.Collapsed;
+        PanelUpdates.Visibility = sender == TabUpdates ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void OnShown() => _ = LoadAsync();
@@ -32,7 +48,7 @@ public partial class SettingsPage : UserControl, IPage
             // Servis yoksa ayarları dosyadan göster (kaydetmek servis gerektirir).
             var s = Settings.Load(_state.Paths);
             _loaded = new SettingsView(s.RealTimeEnabled, s.ProcessGuardEnabled, s.ThreatAction, s.UpdateIntervalMinutes,
-                s.WatchedFolders, Settings.DefaultWatchedFolders(), !string.IsNullOrEmpty(s.EffectiveAuthKey), DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode,
+                s.WatchedFolders, Settings.DefaultWatchedFolders(), DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode,
                 Exclusions: s.Exclusions, UsbScanEnabled: s.UsbScanEnabled, AutoUpdateEnabled: s.AutoUpdateEnabled);
         }
         if (_loaded is null) return;
@@ -49,37 +65,25 @@ public partial class SettingsPage : UserControl, IPage
         Folders.Text = string.Join(Environment.NewLine, _loaded.WatchedFolders);
         DefaultFolders.Text = string.Join(Environment.NewLine, _loaded.DefaultWatchedFolders);
         Exclusions.Text = string.Join(Environment.NewLine, _loaded.Exclusions ?? []);
-        Interval.Text = _loaded.UpdateIntervalMinutes.ToString();
-        AuthKey.Password = "";
-        KeyLabel.Text = _loaded.HasAuthKey ? "AUTH-KEY (KAYITLI — DEĞİŞTİRMEK İÇİN YENİSİNİ YAZIN)" : "AUTH-KEY (YOK)";
 
         SaveButton.IsEnabled = _state.Connected;
         if (!_state.Connected) Result("Koruma servisi çalışmadığı için ayarlar kaydedilemez.", "Warn");
 
         var st = _state.Status;
-        About.Text =
-            $"DivineGuard {st?.Version ?? "0.1.0"}\n" +
-            $"Veri klasörü: {_state.Paths.Root}\n" +
-            $"Koruma servisi: {(st is null ? "çalışmıyor" : st.RunningElevated ? "çalışıyor (sistem yetkisiyle)" : "çalışıyor (yönetici değil — geliştirme modu)")}\n" +
-            $"Bu pencere: {(_state.IsElevated ? "yönetici" : "standart kullanıcı")}\n" +
-            $"Derin tarama: {st?.DeepText ?? "bilinmiyor"}{(st is { DeepReady: true } ? $" — veritabanı {st.DeepDbVersion}" : "")}{(st?.DeepState is "Failed" or "NotInstalled" && st.DeepDetail is { } d ? $" — {d}" : "")}\n" +
-            (string.IsNullOrEmpty(st?.AppUpdateText) ? "" : $"Otomatik güncelleme: {st!.AppUpdateText}\n") +
-            "İmza kaynakları: abuse.ch MalwareBazaar (CC0), Cisco Talos\n" +
-            "Derin tarama motoru ClamAV® kütüphanesine dayanır (GPLv2; lisans metni kurulum klasöründe: engine\\COPYING.txt).";
+        DbStatus.Text = st is null ? "Koruma servisi çalışmıyor." :
+            $"Hash imzaları: {st.Signatures:N0}" + (st.LastSignatureUpdate is { } u ? $" · son güncelleme {Format.When(u)}" : "") + "\n" +
+            $"Derin tarama: {st.DeepText}" + (st.DeepDbTime is { } t ? $" · veritabanı {Format.When(t)}" : "") +
+            (st.LastUpdateError is { } err ? "\nSon hata: " + err : "");
     }
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (_loaded is null) return;
-        if (!int.TryParse(Interval.Text.Trim(), out var minutes) || (minutes != 0 && (minutes < 5 || minutes > 1440)))
-        {
-            Result("Kontrol aralığı 0 (kapalı) ya da 5 ile 1440 dakika arasında olmalı.", "Bad");
-            return;
-        }
         var folders = Folders.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         var missing = folders.Where(f => !System.IO.Directory.Exists(f)).ToList();
         if (missing.Count > 0)
         {
+            ShowTab("folders");
             Result("Bu klasörler bulunamadı: " + string.Join(", ", missing), "Bad");
             return;
         }
@@ -87,6 +91,7 @@ public partial class SettingsPage : UserControl, IPage
         var bad = exclusions.Where(p => !System.IO.Path.IsPathFullyQualified(p)).ToList();
         if (bad.Count > 0)
         {
+            ShowTab("folders");
             Result("Tarama dışı yollar tam yol olmalı (ör. D:\\Oyunlar): " + string.Join(", ", bad), "Bad");
             return;
         }
@@ -107,10 +112,8 @@ public partial class SettingsPage : UserControl, IPage
             AutoUpdateEnabled = AutoUpdate.IsChecked == true,
             DeepScanMode = DeepFull.IsChecked == true ? DivineGuard.Core.DeepScan.DeepScanMode.Full : DivineGuard.Core.DeepScan.DeepScanMode.Light,
             ThreatAction = ActionReport.IsChecked == true ? ThreatAction.ReportOnly : ThreatAction.Quarantine,
-            UpdateIntervalMinutes = minutes,
             WatchedFolders = folders,
             Exclusions = exclusions,
-            NewAuthKey = string.IsNullOrWhiteSpace(AuthKey.Password) ? null : AuthKey.Password.Trim(),
         };
 
         SaveButton.IsEnabled = false;
@@ -122,10 +125,8 @@ public partial class SettingsPage : UserControl, IPage
 
         if (!r.Ok) { Result("Kaydedilemedi: " + r.Error, "Bad"); return; }
 
-        bool keyChanged = view.NewAuthKey is not null;
         await LoadAsync();
         Result("Kaydedildi ve uygulandı.", "Good");
-        if (keyChanged) await _state.Client.SendAsync(IpcCommands.UpdateNow);
         await _state.RefreshAsync();
     }
 
@@ -155,8 +156,5 @@ public partial class SettingsPage : UserControl, IPage
         var d = new Microsoft.Win32.OpenFileDialog { Title = "Tarama dışında bırakılacak dosya", CheckFileExists = true };
         if (d.ShowDialog(Window.GetWindow(this)) == true) AddExcluded(d.FileName);
     }
-
-    private void GetKey_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo("https://auth.abuse.ch/") { UseShellExecute = true });
 
 }

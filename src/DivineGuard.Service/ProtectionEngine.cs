@@ -318,7 +318,6 @@ public sealed class ProtectionEngine : IAsyncDisposable
                     _log.LogInformation("İmzalar güncellendi: {Message}", r.Message);
                     break;
                 case UpdateStatus.UpToDate: break;
-                case UpdateStatus.NeedsAuthKey: _log.LogWarning("{Message}", r.Message); break;
                 default: _log.LogError("{Message}", r.Message); break;
             }
             return r;
@@ -347,7 +346,6 @@ public sealed class ProtectionEngine : IAsyncDisposable
             hash?.SignatureCount ?? 0, manifest.FamilyCount,
             manifest.LastSuccess, manifest.LastError,
             UpdateInProgress, _updateProgress,
-            !string.IsNullOrEmpty(_settings.EffectiveAuthKey),
             _threats, SafeQuarantineCount(), _settings.ThreatAction,
             (_deep?.State ?? DeepScanState.Disabled).ToString(), _deep?.Detail, _deep?.Signatures ?? 0,
             _deep?.DatabaseVersion ?? 0, _deep?.DatabaseTime, (_deep?.Mode ?? _settings.DeepScanMode).ToString(),
@@ -503,7 +501,7 @@ public sealed class ProtectionEngine : IAsyncDisposable
                     var s = Settings.Load(_paths);
                     return IpcResponse.Success(new SettingsView(s.RealTimeEnabled, s.ProcessGuardEnabled, s.ThreatAction,
                         s.UpdateIntervalMinutes, s.WatchedFolders, Settings.DefaultWatchedFolders(),
-                        !string.IsNullOrEmpty(s.EffectiveAuthKey), DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode,
+                        DeepScanEnabled: s.DeepScanEnabled, DeepScanMode: s.DeepScanMode,
                         Exclusions: s.Exclusions, UsbScanEnabled: s.UsbScanEnabled, AutoUpdateEnabled: s.AutoUpdateEnabled));
                 }
 
@@ -547,7 +545,6 @@ public sealed class ProtectionEngine : IAsyncDisposable
                     s.ThreatAction = view.ThreatAction;
                     s.UpdateIntervalMinutes = view.UpdateIntervalMinutes <= 0 ? 0 : Math.Clamp(view.UpdateIntervalMinutes, 5, 24 * 60); // 0 = otomatik güncelleme kapalı
                     s.WatchedFolders = [.. view.WatchedFolders.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim())];
-                    if (!string.IsNullOrWhiteSpace(view.NewAuthKey)) s.AbuseChAuthKey = view.NewAuthKey.Trim();
                     s.UsbScanEnabled = view.UsbScanEnabled;
                     s.AutoUpdateEnabled = view.AutoUpdateEnabled;
                     var oldExclusions = s.Exclusions;

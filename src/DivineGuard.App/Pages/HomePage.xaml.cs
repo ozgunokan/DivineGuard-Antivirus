@@ -107,8 +107,8 @@ public partial class HomePage : UserControl, IPage
             level = "warn";
             HeroTitle.Text = "Dikkat gerekiyor";
             HeroSub.Text = "Virüs veritabanı boş. Koruma yalnızca test dosyasını tanıyabiliyor.";
-            ShowBanner(s.HasAuthKey ? "Virüs veritabanı boş. Güncellemeyi başlatın." : "Virüs veritabanını indirmek için ücretsiz abuse.ch anahtarı gerekiyor.",
-                s.HasAuthKey ? null : "Anahtar ekle", s.HasAuthKey ? null : "settings");
+            if (s.UpdateInProgress) Banner.Visibility = Visibility.Collapsed;
+            else ShowBanner("Virüs veritabanı henüz inmedi" + (s.LastUpdateError is { } e1 ? ": " + e1 : "; otomatik olarak tekrar denenecek."), null, null);
         }
         else
         {
@@ -121,11 +121,9 @@ public partial class HomePage : UserControl, IPage
             {
                 // ClamAV imzalarıyla koruma sürüyor; yalnızca MalwareBazaar listesi henüz inmedi.
                 HeroSub.Text = $"Tüm korumalar açık. Derin tarama {s.DeepSignatures / 1000.0:N0} bin imzayla koruyor.";
-                if (!s.HasAuthKey) ShowBanner("MalwareBazaar listesi için ücretsiz abuse.ch anahtarı gerekiyor (derin tarama koruması bundan bağımsız çalışıyor).", "Anahtar ekle", "settings");
-                else if (s.UpdateInProgress) Banner.Visibility = Visibility.Collapsed;
+                if (s.UpdateInProgress) Banner.Visibility = Visibility.Collapsed;
                 else ShowBanner("MalwareBazaar listesi henüz inmedi" + (s.LastUpdateError is { } e0 ? ": " + e0 : "; otomatik olarak tekrar denenecek."), null, null);
             }
-            else if (!s.HasAuthKey) ShowBanner("abuse.ch anahtarı yok; virüs veritabanı artık güncellenmeyecek.", "Anahtar ekle", "settings");
             else if (s.LastUpdateError is { } err && s.LastSignatureUpdate is { } lu && DateTimeOffset.Now - lu > TimeSpan.FromDays(2))
                 ShowBanner("Son güncelleme başarısız: " + err, null, null);
             else Banner.Visibility = Visibility.Collapsed;

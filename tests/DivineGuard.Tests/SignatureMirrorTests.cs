@@ -50,7 +50,6 @@ public sealed class SignatureMirrorTests
                 }
                 else Files.TryGetValue(name, out body);
             }
-            else if (uri.Host == "mb-api.abuse.ch") body = Csv; // doğrudan indirme (yedek yol)
             return Task.FromResult(body is null
                 ? new HttpResponseMessage(HttpStatusCode.NotFound)
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) });
@@ -65,10 +64,10 @@ public sealed class SignatureMirrorTests
         return ms.ToArray();
     }
 
-    private static (TempEnv env, FakeMirror mirror, SignatureUpdater updater) Setup(string? authKey = null, bool withRecentDb = true)
+    private static (TempEnv env, FakeMirror mirror, SignatureUpdater updater) Setup(bool withRecentDb = true)
     {
         var env = new TempEnv();
-        new Settings { SignatureServer = Mirror, AbuseChAuthKey = authKey }.Save(env.Paths);
+        new Settings { SignatureServer = Mirror }.Save(env.Paths);
         var m = new FakeMirror();
         m.Files["recent.csv"] = Csv;
         m.Files["full.csv.zip"] = Zip(Csv);
@@ -83,20 +82,22 @@ public sealed class SignatureMirrorTests
         return (env, m, u);
     }
 
+    /// <summary>Hiçbir istek imza sunucusu dışına gitmedi.</summary>
+    private static void OnlyMirrorAsked(FakeMirror m) => Assert.All(m.Asked, a => Assert.StartsWith("ayna.test/", a));
+
     [Fact]
-    public async Task Mirror_updates_without_an_abuse_ch_key()
+    public async Task Updates_from_the_signature_server()
     {
         var (env, m, u) = Setup();
         using var _ = env;
         var r = await u.UpdateAsync();
         Assert.Equal(UpdateStatus.Updated, r.Status);
-        Assert.Contains("imza aynası", r.Message);
         Assert.Equal(["ayna.test/malwarebazaar/index.json", "ayna.test/malwarebazaar/index.json.sig", "ayna.test/malwarebazaar/recent.csv"], m.Asked);
         Assert.Equal(2, SignatureManifest.Load(env.Paths).HashCount);
     }
 
     [Fact]
-    public async Task Mirror_full_list_is_used_on_first_run()
+    public async Task Full_list_is_used_on_first_run()
     {
         var (env, m, u) = Setup(withRecentDb: false);
         using var _ = env;
@@ -107,16 +108,16 @@ public sealed class SignatureMirrorTests
     }
 
     [Fact]
-    public async Task First_run_without_full_list_on_mirror_loads_recent_from_mirror()
+    public async Task First_run_without_full_list_on_server_loads_recent_list()
     {
         var (env, m, u) = Setup(withRecentDb: false);
         using var _ = env;
-        m.Files.Remove("full.csv.zip"); // abuse.ch tam listeyi sınırlamış, aynada yok
+        m.Files.Remove("full.csv.zip"); // abuse.ch tam listeyi sınırlamış, sunucuda yok
         var r = await u.UpdateAsync();
         Assert.Equal(UpdateStatus.Updated, r.Status);
         Assert.Contains("tam liste sonraki güncellemede", r.Message);
         Assert.Contains("ayna.test/malwarebazaar/recent.csv", m.Asked);
-        Assert.DoesNotContain(m.Asked, a => a.StartsWith("mb-api.abuse.ch"));
+        OnlyMirrorAsked(m);
         var man = SignatureManifest.Load(env.Paths);
         Assert.Null(man.LastFullUpdate); // tam liste bir sonraki güncellemede yine istenir
         Assert.NotNull(man.LastRecentUpdate);
@@ -128,27 +129,16 @@ public sealed class SignatureMirrorTests
     }
 
     [Fact]
-    public async Task Missing_full_list_on_mirror_uses_abuse_ch_when_a_key_exists()
+    public async Task Bad_index_signature_fails_without_downloading()
     {
-        var (env, m, u) = Setup(authKey: "test-key", withRecentDb: false);
-        using var _ = env;
-        m.Files.Remove("full.csv.zip");
-        var r = await u.UpdateAsync();
-        Assert.Contains(m.Asked, a => a.StartsWith("mb-api.abuse.ch"));
-        Assert.DoesNotContain("ayna.test/malwarebazaar/recent.csv", m.Asked);
-    }
-
-    [Fact]
-    public async Task Bad_index_signature_falls_back_to_abuse_ch()
-    {
-        var (env, m, u) = Setup(authKey: "test-key");
+        var (env, m, u) = Setup();
         using var _ = env;
         m.BreakSignature = true;
         var r = await u.UpdateAsync();
-        Assert.Equal(UpdateStatus.Updated, r.Status);
+        Assert.Equal(UpdateStatus.Failed, r.Status);
         Assert.DoesNotContain("ayna.test/malwarebazaar/recent.csv", m.Asked); // imzasız listeye güvenip dosya indirilmedi
-        Assert.Contains(m.Asked, a => a.StartsWith("mb-api.abuse.ch"));
-        Assert.DoesNotContain("imza aynası)", r.Message);
+        OnlyMirrorAsked(m);
+        Assert.Equal(r.Message, SignatureManifest.Load(env.Paths).LastError);
     }
 
     [Fact]
@@ -160,20 +150,20 @@ public sealed class SignatureMirrorTests
         var r = await u.UpdateAsync();
         Assert.Equal(UpdateStatus.Failed, r.Status);
         Assert.Contains("eşleşmiyor", r.Message);
-        Assert.Contains("abuse.ch anahtarı yok", r.Message);
         Assert.Equal(1, DivineGuard.Core.Signatures.HashDatabase.Load(env.Paths.BulkHashDb).Count); // veritabanına dokunulmadı
     }
 
     [Fact]
-    public async Task Stale_mirror_is_not_used()
+    public async Task Stale_server_list_is_not_used()
     {
-        var (env, m, u) = Setup(authKey: "test-key");
+        var (env, m, u) = Setup();
         using var _ = env;
         m.Updated = DateTimeOffset.UtcNow - SignatureMirror.RecentMaxAge - TimeSpan.FromMinutes(1);
         var r = await u.UpdateAsync();
-        Assert.Equal(UpdateStatus.Updated, r.Status);
+        Assert.Equal(UpdateStatus.Failed, r.Status);
+        Assert.Contains("güncel değil", r.Message);
         Assert.DoesNotContain("ayna.test/malwarebazaar/recent.csv", m.Asked);
-        Assert.Contains(m.Asked, a => a.StartsWith("mb-api.abuse.ch"));
+        OnlyMirrorAsked(m);
     }
 
     [Fact]
@@ -182,24 +172,36 @@ public sealed class SignatureMirrorTests
         const string pem = "-----BEGIN PUBLIC KEY-----\nx\n-----END PUBLIC KEY-----";
         Assert.Equal("https://a.test", SignatureMirror.Resolve(new Settings { SignatureServer = "https://a.test/" }, pem));
         Assert.Null(SignatureMirror.Resolve(new Settings { SignatureServer = "http://a.test" }, pem));
-        Assert.Null(SignatureMirror.Resolve(new Settings { SignatureServer = "" }, pem)); // kapatılmış
+        Assert.Equal(SignatureMirror.DefaultUrl, SignatureMirror.Resolve(new Settings { SignatureServer = "" }, pem)); // boş: varsayılan
         Assert.Null(SignatureMirror.Resolve(new Settings { SignatureServer = "https://a.test" }, "")); // anahtar yok
     }
 
     [Fact]
-    public void Default_settings_use_the_built_in_mirror()
+    public void Default_settings_use_the_built_in_server()
     {
         Assert.Equal(SignatureMirror.DefaultUrl, SignatureMirror.Resolve(new Settings()));
         Assert.StartsWith("https://", SignatureMirror.DefaultUrl);
     }
 
     [Fact]
-    public void ClamAv_config_uses_mirror_when_given()
+    public void ClamAv_config_uses_only_the_signature_server()
     {
-        var withMirror = DeepScanService.BuildUpdateConf(@"C:\db", @"C:\log", "https://ayna.test/clamav");
-        Assert.Contains("PrivateMirror https://ayna.test/clamav", withMirror);
-        Assert.DoesNotContain("DatabaseMirror", withMirror);
-        Assert.Contains("DatabaseMirror database.clamav.net", DeepScanService.BuildUpdateConf(@"C:\db", @"C:\log"));
+        var conf = DeepScanService.BuildUpdateConf(@"C:\db", @"C:\log", "https://ayna.test/clamav");
+        Assert.Contains("PrivateMirror https://ayna.test/clamav", conf);
+        Assert.DoesNotContain("DatabaseMirror", conf);
+        Assert.DoesNotContain("clamav.net", conf);
+    }
+
+    [Fact]
+    public void Old_settings_with_an_abuse_ch_key_still_load_and_drop_the_key()
+    {
+        using var env = new TempEnv();
+        Directory.CreateDirectory(env.Paths.Root);
+        File.WriteAllText(env.Paths.Settings, "{ \"abuseChAuthKey\": \"eski-anahtar\", \"realTimeEnabled\": false }");
+        var s = Settings.Load(env.Paths);
+        Assert.False(s.RealTimeEnabled);
+        s.Save(env.Paths);
+        Assert.DoesNotContain("eski-anahtar", File.ReadAllText(env.Paths.Settings));
     }
 
     [Fact]

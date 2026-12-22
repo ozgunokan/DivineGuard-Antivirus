@@ -28,7 +28,8 @@ public partial class MainWindow : Window
             ["scan"] = ScanPage,
             ["quarantine"] = new QuarantinePage(state),
             ["history"] = new HistoryPage(state),
-            ["settings"] = new SettingsPage(state),
+            ["settings"] = SettingsPage = new SettingsPage(state),
+            ["about"] = new AboutPage(state),
         };
         SourceInitialized += (_, _) => Native.UseDarkTitleBar(this);
         state.StatusChanged += UpdateSidebar;
@@ -38,6 +39,7 @@ public partial class MainWindow : Window
 
     public HomePage HomePage { get; }
     public ScanPage ScanPage { get; }
+    public SettingsPage SettingsPage { get; private set; } = null!;
 
     public void Navigate(string page)
     {
@@ -47,6 +49,7 @@ public partial class MainWindow : Window
             "quarantine" => NavQuarantine,
             "history" => NavHistory,
             "settings" => NavSettings,
+            "about" => NavAbout,
             _ => NavHome,
         };
         if (nav.IsChecked == true) ShowPage(page);
@@ -57,7 +60,7 @@ public partial class MainWindow : Window
     {
         if (_pages is null) return; // InitializeComponent sırasında
         var key = sender == NavScan ? "scan" : sender == NavQuarantine ? "quarantine"
-            : sender == NavHistory ? "history" : sender == NavSettings ? "settings" : "home";
+            : sender == NavHistory ? "history" : sender == NavSettings ? "settings" : sender == NavAbout ? "about" : "home";
         ShowPage(key);
     }
 

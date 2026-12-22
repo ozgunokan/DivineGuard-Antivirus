@@ -29,18 +29,18 @@ public sealed class DeepScanService : IAsyncDisposable
     private volatile bool _ready;
     private string _loadedStamp = "";
     private DeepScanMode _mode;
-    private readonly string? _mirror;
+    private readonly string _mirror;
 
-    /// <summary>Aynadan inen günlük veritabanı bundan eskiyse ayna güncel sayılmaz (ClamAV günde birkaç kez yayınlar).</summary>
-    internal static readonly TimeSpan MirrorMaxAge = TimeSpan.FromHours(36);
+    /// <summary>Günlük veritabanı bundan eskiyse uyarı yazılır (ClamAV günde birkaç kez yayınlar).</summary>
+    internal static readonly TimeSpan StaleAfter = TimeSpan.FromHours(36);
 
     /// <param name="ruleDirs">YARA kural klasörleri (hazır kurallar ve kullanıcının kendi kuralları). Yalnızca
     /// yöneticilerin yazabildiği klasörler olmalı: kural eklemek, istenen dosyayı karantinaya aldırmak demektir.</param>
-    /// <param name="mirror">İmza aynası adresi (<see cref="Updates.SignatureMirror"/>); null: doğrudan ClamAV.</param>
+    /// <param name="mirror">İmza sunucusu (<see cref="Updates.SignatureMirror"/>); null: varsayılan sunucu.</param>
     public DeepScanService(string installDir, string dataDir, DeepScanMode mode, Action<string> log, IReadOnlyList<string>? ruleDirs = null,
         string? mirror = null)
     {
-        _mirror = mirror;
+        _mirror = mirror ?? Updates.SignatureMirror.DefaultUrl;
         _installDir = installDir;
         _dataDir = dataDir;
         _ruleDirs = ruleDirs ?? [];
@@ -66,8 +66,6 @@ public sealed class DeepScanService : IAsyncDisposable
     public string DatabaseDir => Path.Combine(_dataDir, "db");
     public string TempDir => Path.Combine(_dataDir, "tmp");
     public string UpdateConf => Path.Combine(_dataDir, "update.conf");
-    /// <summary>Ayna kullanılamazsa: doğrudan ClamAV sunucuları.</summary>
-    public string DirectUpdateConf => Path.Combine(_dataDir, "update-direct.conf");
     private string? UpdaterExe => UpdaterNames.Select(n => Path.Combine(_installDir, n)).FirstOrDefault(File.Exists);
 
     public void Start()
@@ -106,8 +104,9 @@ public sealed class DeepScanService : IAsyncDisposable
             Directory.CreateDirectory(DatabaseDir);
             CreatePrivateDirectory(TempDir);
             var log = Path.Combine(_dataDir, "update.log");
-            File.WriteAllText(UpdateConf, BuildUpdateConf(DatabaseDir, log, _mirror is null ? null : Updates.SignatureMirror.ClamAvUrl(_mirror)), new UTF8Encoding(false));
-            File.WriteAllText(DirectUpdateConf, BuildUpdateConf(DatabaseDir, log), new UTF8Encoding(false));
+            File.WriteAllText(UpdateConf, BuildUpdateConf(DatabaseDir, log, Updates.SignatureMirror.ClamAvUrl(_mirror)), new UTF8Encoding(false));
+            // Eski sürümlerin doğrudan ClamAV'a bağlanan yapılandırması artık kullanılmıyor.
+            try { File.Delete(Path.Combine(_dataDir, "update-direct.conf")); } catch (IOException) { }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -195,33 +194,26 @@ public sealed class DeepScanService : IAsyncDisposable
         DeepScanEngine.DatabaseFiles(DatabaseDir, DeepScanMode.Full).Concat(DeepScanEngine.RuleFiles(_ruleDirs))
             .Select(f => $"{f}:{File.GetLastWriteTimeUtc(f).Ticks}"));
 
-    /// <param name="mirrorUrl">Verilirse imzalar bu adresten (PrivateMirror) iner; dosyalar yine Cisco imzalıdır.</param>
-    internal static string BuildUpdateConf(string dbDir, string logFile, string? mirrorUrl = null) => $"""
+    /// <param name="mirrorUrl">İmzalar yalnızca bu adresten (PrivateMirror) iner; dosyalar Cisco imzalıdır, güncelleyici doğrular.</param>
+    internal static string BuildUpdateConf(string dbDir, string logFile, string mirrorUrl) => $"""
         # DivineGuard tarafından oluşturuldu; her açılışta yeniden yazılır.
         DatabaseDirectory {dbDir}
         UpdateLogFile {logFile}
         LogFileMaxSize 5M
         LogTime yes
-        {(mirrorUrl is null ? "DatabaseMirror database.clamav.net" : "PrivateMirror " + mirrorUrl)}
+        PrivateMirror {mirrorUrl}
         ConnectTimeout 30
         ReceiveTimeout 0
 
         """;
 
-    /// <summary>
-    /// İmzaları günceller: önce aynadan, ayna hata verirse ya da oradaki günlük veritabanı eskiyse doğrudan ClamAV'dan.
-    /// Başarılıysa null, değilse hata metni.
-    /// </summary>
+    /// <summary>İmzaları imza sunucusundan günceller. Başarılıysa null, değilse hata metni.</summary>
     private async Task<string?> UpdateDatabaseAsync(CancellationToken ct)
     {
-        if (_mirror is null) return await RunUpdaterAsync(UpdateConf, ct);
         var err = await RunUpdaterAsync(UpdateConf, ct);
-        var built = DailyBuildTime(DatabaseDir);
-        if (err is null && built is { } b && DateTimeOffset.UtcNow - b < MirrorMaxAge) return null;
-        _log(err is not null
-            ? $"Derin tarama imzaları aynadan alınamadı ({err}); doğrudan ClamAV'dan indiriliyor."
-            : $"Aynadaki derin tarama imzaları eski ({built?.ToLocalTime():dd.MM HH:mm}); doğrudan ClamAV'dan indiriliyor.");
-        return await RunUpdaterAsync(DirectUpdateConf, ct);
+        if (err is null && DailyBuildTime(DatabaseDir) is { } b && DateTimeOffset.UtcNow - b > StaleAfter)
+            _log($"İmza sunucusundaki derin tarama imzaları eski ({b.ToLocalTime():dd.MM HH:mm}).");
+        return err;
     }
 
     /// <summary>

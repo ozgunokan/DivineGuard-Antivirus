@@ -132,9 +132,11 @@ public partial class App : Application
         var w = new MainWindow(State) { Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
         w.Show();
         await State.RefreshAsync();
-        foreach (var page in new[] { "home", "scan", "quarantine", "history", "settings" })
+        foreach (var name in new[] { "home", "scan", "quarantine", "history", "settings", "settings-deep", "settings-folders", "settings-updates", "about" })
         {
+            var page = name.Split('-')[0];
             w.Navigate(page);
+            if (page == "settings") w.SettingsPage.ShowTab(name.Contains('-') ? name.Split('-')[1] : "protection");
             await Task.Delay(1500); // sayfanın servisten veri yüklemesini bekle
             var root = (FrameworkElement)w.Content;
             root.UpdateLayout();
@@ -142,7 +144,7 @@ public partial class App : Application
             bmp.Render(root);
             var enc = new PngBitmapEncoder();
             enc.Frames.Add(BitmapFrame.Create(bmp));
-            await using var fs = File.Create(Path.Combine(dir, page + ".png"));
+            await using var fs = File.Create(Path.Combine(dir, name + ".png"));
             enc.Save(fs);
         }
         w.Close();

@@ -39,7 +39,7 @@ DivineGuard kurulumu bu bilgisayarda şu değişiklikleri yapacak:
   - Arayüzü Windows açılışında sistem tepsisinde başlatır (HKLM ...\Run) ve Başlat menüsü/masaüstü kısayolu ekler.
   - Derin tarama motorunu (ClamAV kütüphanesi, ~215 MB) clamav.net'ten indirir ve imzasını doğrular (-SkipEngine ile atlanır).
   - Hazır YARA kurallarını $InstallDir\engine\rules klasörüne kopyalar; kendi kurallarınız için $data\rules klasörünü açar.
-Ağ bağlantıları: yalnızca virüs veritabanı indirmek için abuse.ch (MalwareBazaar) ve database.clamav.net.
+Ağ bağlantıları: virüs veritabanı yalnızca DivineGuard imza sunucusundan (divineguard-sign.go.altare.global) iner.
 Kaldırmak için: scripts\uninstall-service.ps1
 "@
 if (-not $Yes) {

@@ -5,9 +5,9 @@ using System.Text.Json.Serialization;
 namespace DivineGuard.Core.Updates;
 
 /// <summary>
-/// İmza aynası: GitHub Actions saatte bir MalwareBazaar listelerini, birkaç saatte bir ClamAV veritabanını çekip
-/// herkese açık bir depolama alanına koyar (.github/workflows/signatures.yml). Bilgisayarlar abuse.ch anahtarı
-/// olmadan, abuse.ch'nin istek sınırına takılmadan buradan indirir. Ayna, Altare'deki bir sandbox'ta çalışan Caddy dosya sunucusudur.
+/// İmza sunucusu (ayna): GitHub Actions saatte bir MalwareBazaar listelerini, birkaç saatte bir ClamAV veritabanını
+/// çekip buraya koyar (.github/workflows/signatures.yml). DivineGuard virüs veritabanını yalnızca buradan indirir;
+/// anahtar gerekmez. Ayna, Altare'deki bir sandbox'ta çalışan Caddy dosya sunucusudur.
 /// <para>
 /// Güven: ClamAV dosyaları Cisco imzalıdır, güncelleyici bunu kendisi doğrular. MalwareBazaar dosyalarının listesi
 /// (index.json) aynanın kendi anahtarıyla imzalanır; liste her dosyanın SHA-256'sını ve oluşturulma zamanını taşır.
@@ -17,7 +17,7 @@ namespace DivineGuard.Core.Updates;
 /// </summary>
 public static class SignatureMirror
 {
-    /// <summary>Ayar boşsa (null) kullanılan ayna. Boş metin ("") aynayı kapatır.</summary>
+    /// <summary>Ayar boşsa kullanılan imza sunucusu.</summary>
     public const string DefaultUrl = "https://divineguard-sign.go.altare.global";
 
     /// <summary>
@@ -31,17 +31,19 @@ public static class SignatureMirror
         -----END PUBLIC KEY-----
         """;
 
-    /// <summary>Son 48 saat listesi bundan eskiyse ayna güncel sayılmaz (iş akışı saatte bir çalışır).</summary>
-    public static readonly TimeSpan RecentMaxAge = TimeSpan.FromHours(6);
+    /// <summary>
+    /// Son 48 saat listesi bundan eskiyse kullanılmaz. İş akışı saatte bir çalışır ama GitHub'ın zamanlaması saatlerce
+    /// gecikebilir; liste yalnızca ekleme yaptığı için biraz eski bir listeyi yüklemek hiç güncellememekten iyidir.
+    /// </summary>
+    public static readonly TimeSpan RecentMaxAge = TimeSpan.FromDays(3);
     /// <summary>Tam liste bundan eskiyse ayna güncel sayılmaz (iş akışı günde bir çeker).</summary>
     public static readonly TimeSpan FullMaxAge = TimeSpan.FromDays(3);
 
-    /// <summary>Kullanılacak ayna adresi (sonunda / olmadan) ya da ayna kapalıysa null.</summary>
+    /// <summary>Kullanılacak sunucu adresi (sonunda / olmadan); adres https değilse ya da anahtar yoksa null.</summary>
     public static string? Resolve(Settings settings, string publicKeyPem = PublicKeyPem)
     {
         if (string.IsNullOrWhiteSpace(publicKeyPem)) return null;
-        var url = (settings.SignatureServer ?? DefaultUrl).Trim().TrimEnd('/');
-        if (url.Length == 0) return null;
+        var url = (string.IsNullOrWhiteSpace(settings.SignatureServer) ? DefaultUrl : settings.SignatureServer).Trim().TrimEnd('/');
         return Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps ? url : null;
     }
 

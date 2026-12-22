@@ -23,7 +23,7 @@ The installer lists every system change and asks for confirmation before making 
 - **Requires:** [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
 - **Uninstall:** `scripts\uninstall-service.ps1`
 
-**Privacy:** There is no telemetry, and scanned files are never uploaded. The program only connects to the internet to download virus definitions: from the DivineGuard signature mirror (a copy of abuse.ch MalwareBazaar and ClamAV, signed by the project), and directly from abuse.ch and the official ClamAV mirrors if the mirror is unavailable. See the [Privacy policy](#privacy-policy).
+**Privacy:** There is no telemetry, and scanned files are never uploaded. The program only connects to the internet to download virus definitions: only from the DivineGuard signature server (a copy of abuse.ch MalwareBazaar and ClamAV, signed by the project). See the [Privacy policy](#privacy-policy).
 
 **Code signing:** See the [Code signing policy](#code-signing-policy).
 
@@ -40,7 +40,7 @@ Windows için açık kaynak antivirüs. C# / .NET 10. Lisans: GPL-2.0-only.
 - **Karantina:** Tehditleri etkisiz hale getirir; istenirse geri yüklenebilir.
 - **Elle tarama:** Hızlı, tam ve özel tarama.
 - Arayüzden, sistem tepsisinden ve komut satırından kullanılır.
-- **Virüs veritabanı kaynakları:** abuse.ch MalwareBazaar ve Cisco Talos (ClamAV), DivineGuard'ın imza aynasından; anahtar gerekmez.
+- **Virüs veritabanı kaynakları:** abuse.ch MalwareBazaar ve Cisco Talos (ClamAV), yalnızca DivineGuard'ın imza sunucusundan; anahtar ya da ayar gerekmez.
 
 **İndirme ve kurulum:**
 1. [Releases](../../releases) sayfasından `DivineGuard-<sürüm>-win-x64.zip` dosyasını indirip açın.
@@ -111,8 +111,8 @@ Kaldırmak için Ayarlar → Uygulamalar → DivineGuard Antivirüs → Kaldır,
 - **Tarama:** hızlı (İndirilenler, Masaüstü, Belgeler, geçici klasörler, açılış programları, çalışan programlar), tam (tüm sabit diskler) ve özel (seçilen klasör) tarama. Bulunan tehditler servise karantinaya aldırılır.
 - **Karantina:** geri yükleme (yönetici izni ister, dosyayı izin listesine ekler) ve kalıcı silme.
 - **Geçmiş:** tüm tespitler ve ne yapıldığı.
-- **Ayarlar:** gerçek zamanlı koruma, süreç koruması, tehdit eylemi, izlenen klasörler, Auth-Key, güncelleme aralığı. Değişiklikler servisi yeniden başlatmadan hemen uygulanır.
-- **Ayarlar** ayrıca USB taramasını, otomatik güncellemeyi ve tarama dışında bırakılanları içerir.
+- **Ayarlar** dört sekmedir: **Koruma** (gerçek zamanlı koruma, süreç koruması, USB taraması, tehdit eylemi), **Derin tarama** (aç/kapa, hafif/tam imza seti), **Klasörler** (izlenen klasörler, tarama dışında bırakılanlar), **Güncellemeler** (DivineGuard'ın otomatik güncellenmesi, virüs veritabanının durumu). Tek "Kaydet ve uygula" düğmesi bütün sekmeleri kaydeder; değişiklikler servisi yeniden başlatmadan hemen uygulanır.
+- **Hakkında:** sürüm, servis ve derin tarama durumu, imza sunucusu, veri klasörü, lisanslar.
 - **Sistem tepsisi:** pencere kapatılınca tepside kalır; tehdit engellenince ve servis durunca Windows bildirimi gösterir. Simge durumu gösterir: mavi kalkan = korunuyor, turuncu nokta = dikkat (duraklatıldı, koruma kapalı, veritabanı boş), kırmızı nokta = servis çalışmıyor. Bir tarama (hızlı/tam/özel ya da USB) sürerken köşede dönen bir halka görünür (korunuyorken yeşil, dikkat durumunda turuncu). DivineGuard'ın yeni sürümü indirilip kurulurken ya da elle "Virüs veritabanını güncelle" denince köşede mor rozette ucu oklu dönen bir yay görünür; kurulum başlamadan önce "DivineGuard güncelleniyor" bildirimi gelir, simge birkaç saniye kaybolup yeni sürümle geri gelir. Saatlik otomatik veritabanı güncellemelerinde simge değişmez. Sağ tık menüsü: aç, hızlı tarama, veritabanını güncelle, korumayı duraklat/sürdür.
 
 Güvenlik kuralı: durum, geçmiş, tarama ve güncelleme herkese açık. Korumayı zayıflatan işlemler (ayar değiştirmek, karantinadan geri yüklemek) UAC onaylı yönetici ister. Arayüz bu durumda "Yönetici olarak aç" düğmesi gösterir. Servis, arayüzden gelen "şu dosyayı karantinaya al" isteğinde dosyayı kendisi yeniden tarar; temiz çıkan dosyayı karantinaya almaz.
@@ -143,7 +143,7 @@ DivineGuard tek bir uygulamadır: derin tarama motoru ayrı bir program olarak �
   - Dosya **geçerli imzalıysa** (Windows imzayı ve sertifika iptalini doğrular) temiz sayılır; sonuçta yayıncı ve yok sayılan tespit yazılır.
   - İmzasızsa **şüpheli** sayılır: karantinaya alınmaz, program durdurulmaz; geçmişe yazılır ve bildirim gösterilir. App Control'e onaylanmaz, yani engelleme modunda sen izin verene kadar çalışamaz. Güveniyorsan `divineguard allow <dosya>` (yönetici), tanımıyorsan tarama ekranından karantinaya al.
   - Kesin imza eşleşmeleri (MalwareBazaar, ClamAV'ın aile imzaları) ve YARA tespitleri her zaman tehdittir, imzalı dosyada da.
-- Lisans: DivineGuard paylaşılırsa GPLv2 gereği "Hakkında"daki atıf satırı ve `engine\COPYING.txt` / `engine\licenses\` kalmalıdır.
+- Lisans: DivineGuard paylaşılırsa GPLv2 gereği "Hakkında" sayfasındaki atıf satırı ve `engine\COPYING.txt` / `engine\licenses\` kalmalıdır.
 
 ## YARA kuralları
 
@@ -199,12 +199,11 @@ Sürüm imzası GitHub Actions'ta `UPDATE_SIGNING_KEY` sırrıyla atılır. Sır
 
 ## İmzalar
 
-- **İmza aynası** (0.2.8+): `https://divineguard-sign.go.altare.global`. GitHub Actions ([`.github/workflows/signatures.yml`](.github/workflows/signatures.yml)) saatte bir abuse.ch MalwareBazaar listelerini, 4 saatte bir ClamAV veritabanını çekip buraya koyar. DivineGuard önce aynayı dener; abuse.ch anahtarı gerekmez, abuse.ch'nin istek sınırına takılmaz.
-  - MalwareBazaar listeleri aynanın imzalı listesiyle (`index.json` + `.sig`, ECDSA P-256, DivineGuard'a gömülü açık anahtar) doğrulanır: dosyanın SHA-256'sı ve boyutu tutmalı, liste 6 saatten (tam liste 3 günden) eski olmamalı. ClamAV dosyaları Cisco Talos'un kendi imzasıyla doğrulanır; aynadaki günlük veritabanı 36 saatten eskiyse doğrudan ClamAV'dan indirilir.
-  - Ayna ulaşılamazsa, imza tutmazsa ya da güncel değilse doğrudan abuse.ch ve ClamAV'a geçilir. Aynayı kapatmak için `%ProgramData%\DivineGuard\settings.json` içine `"signatureServer": ""` yazılır.
-- **Auth-Key** (isteğe bağlı): ayna kullanılamadığında doğrudan abuse.ch'den indirmek için. Ücretsiz, https://auth.abuse.ch/ adresinden alınır. Arayüzde Ayarlar'dan veya `divineguard update --auth-key <ANAHTAR>` ile verilir.
+- **İmza sunucusu:** `https://divineguard-sign.go.altare.global`. Virüs veritabanı yalnızca buradan iner (0.2.9+; 0.2.8'de doğrudan abuse.ch/ClamAV yedeği vardı, kaldırıldı). GitHub Actions ([`.github/workflows/signatures.yml`](.github/workflows/signatures.yml)) saatte bir abuse.ch MalwareBazaar listelerini, 4 saatte bir ClamAV veritabanını çekip buraya koyar. Bilgisayarlarda anahtar ya da ayar gerekmez.
+  - MalwareBazaar listeleri sunucunun imzalı listesiyle (`index.json` + `.sig`, ECDSA P-256, DivineGuard'a gömülü açık anahtar) doğrulanır: dosyanın SHA-256'sı ve boyutu tutmalı; son 48 saat listesi 3 günden, tam liste 3 günden eski olmamalı. Tutmazsa hiçbir şey yüklenmez, bir sonraki güncellemede yeniden denenir. ClamAV dosyaları Cisco Talos'un kendi imzasıyla doğrulanır.
+  - "Son güncelleme" zamanı sunucudaki listenin zamanıdır; sunucu güncellenmezse arayüzde görünür.
 - **Son 48 saat listesi** saatte bir çekilir ve veritabanına eklenir; veritabanı her gün yeni zararlılarla büyür.
-- **Tam liste** (yaklaşık 235 MB) ilk kurulumda ve birkaç günde bir aynadan iner. abuse.ch sunucusundan doğrudan indirmek zordur: sunucu bağlantıyı 30 saniyede keser, sık denemeye 429 (istek sınırı) döner. Güncelleyici doğrudan indirmeyi en fazla 24 saatte bir dener; aynada tam liste yoksa aynadaki son 48 saati yükler.
+- **Tam liste** (yaklaşık 235 MB) ilk kurulumda ve haftada bir iner; sunucuda güncel tam liste yoksa son 48 saat yüklenir, tam liste sonraki güncellemede yeniden denenir.
 - **Özel imzalar:** `%ProgramData%\DivineGuard\signatures\custom.txt` dosyasına `sha256 TehditAdı` satırları eklenir.
 
 ## Komut satırı
@@ -213,7 +212,7 @@ Sürüm imzası GitHub Actions'ta `UPDATE_SIGNING_KEY` sırrıyla atılır. Sır
 divineguard info                                        # imzalar + servis durumu
 divineguard selftest                                    # EICAR öz-sınaması (diske yazmaz)
 divineguard scan <klasör> [--all] [--quarantine]
-divineguard update [--full|--recent] [--auth-key <ANAHTAR>]
+divineguard update [--full|--recent]
 divineguard quarantine list
 divineguard quarantine restore <kimliğin-başı>          # geri yükler ve izin listesine ekler
 divineguard quarantine delete <kimliğin-başı>
@@ -263,14 +262,11 @@ DivineGuard telemetri göndermez, taradığı dosyaları veya bunların içeriğ
 
 | Adres | Ne için | Ne gönderilir | Kapatma |
 |---|---|---|---|
-| `divineguard-sign.go.altare.global` | İmza aynasından MalwareBazaar ve ClamAV imzalarını indirmek (Altare'de barındırılır) | Standart indirme isteği; anahtar ya da kimlik gönderilmez | `settings.json` içinde `"signatureServer": ""`; ya da Ayarlar > kontrol aralığı 0 |
-| `mb-api.abuse.ch` | Ayna kullanılamazsa MalwareBazaar hash listesini doğrudan indirmek | Kullanıcının girdiği abuse.ch Auth-Key (abuse.ch bunu şart koşar) | Ayarlar > kontrol aralığı 0 (otomatik güncelleme kapalı); elle güncelleme yalnızca istenince |
-| `database.clamav.net` | Ayna kullanılamazsa derin tarama imzalarını doğrudan indirmek | Standart indirme isteği (sürüm bilgisi) | Ayarlar > Derin tarama kapalı |
+| `divineguard-sign.go.altare.global` | MalwareBazaar ve ClamAV imzalarını indirmek (DivineGuard imza sunucusu, Altare'de barındırılır) | Standart indirme isteği; anahtar ya da kimlik gönderilmez | `settings.json` içinde `"updateIntervalMinutes": 0` (otomatik güncelleme kapalı); derin tarama imzaları için Ayarlar > Derin tarama kapalı |
 | `www.clamav.net` | Yalnızca kurulumda motor paketini indirmek | Standart indirme isteği | `install-service.ps1 -SkipEngine` |
 | `api.github.com`, `github.com` | DivineGuard'ın yeni sürümünü denetlemek ve indirmek (6 saatte bir) | Standart istek (`User-Agent: DivineGuard-Updater/<sürüm>`) | Ayarlar > Otomatik güncelleme kapalı |
 
-Bu hizmetlerin kendi gizlilik politikaları:
-- [abuse.ch](https://abuse.ch/privacy-policy/)
+Bu hizmetlerin kendi gizlilik politikaları (imza sunucusu Altare'de barındırılır; imzaların kaynağı abuse.ch ve Cisco Talos'tur, bilgisayarlar onlara bağlanmaz):
 - [Cisco (ClamAV)](https://www.cisco.com/c/en/us/about/legal/privacy-full.html)
 
 ## Lisans

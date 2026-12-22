@@ -9,7 +9,6 @@ public enum UpdateStatus
 {
     Updated,
     UpToDate,
-    NeedsAuthKey,
     Failed,
 }
 
@@ -23,26 +22,17 @@ public enum UpdateKind
 
 public sealed record UpdateResult(UpdateStatus Status, string Message, int Added = 0, int Total = 0);
 
-/// <summary>Sunucu HTTP 429 döndü: belirtilen süre boyunca hiç istek gönderilmemeli.</summary>
-public sealed class RateLimitedException(TimeSpan retryAfter)
-    : Exception($"abuse.ch istek sınırına ulaşıldı (HTTP 429). {retryAfter.TotalMinutes:0} dakika sonra tekrar denenecek.")
-{
-    public TimeSpan RetryAfter { get; } = retryAfter;
-}
-
 /// <summary>
-/// MalwareBazaar'dan SHA-256 imzalarını indirir ve yerel veritabanıyla birleştirir.
-/// abuse.ch kuralları: tam liste en fazla saatte bir, son 48 saat listesi en fazla 5 dakikada bir çekilir.
+/// MalwareBazaar SHA-256 imzalarını DivineGuard'ın imza sunucusundan (<see cref="SignatureMirror"/>) indirir ve yerel
+/// veritabanıyla birleştirir. Tam liste en fazla saatte bir, son 48 saat listesi en fazla 5 dakikada bir çekilir.
 /// </summary>
 public sealed class SignatureUpdater
 {
-    private const string ExportBase = "https://mb-api.abuse.ch/v2/files/exports/";
     private static readonly TimeSpan MinFullInterval = TimeSpan.FromHours(1);
     private static readonly TimeSpan MinRecentInterval = TimeSpan.FromMinutes(5);
 
     /// <summary>Hiç ilerleme olmadan art arda kaç kesintiye kadar yeniden denensin.</summary>
     private const int MaxStalledAttempts = 5;
-    private static readonly TimeSpan FullRetryInterval = TimeSpan.FromHours(24);
 
     private readonly DivineGuardPaths _paths;
     private readonly HttpClient _http;
@@ -81,125 +71,17 @@ public sealed class SignatureUpdater
         var manifest = SignatureManifest.Load(_paths);
         var now = _time.GetUtcNow();
 
-        // Önce imza aynası: anahtar gerekmez, abuse.ch'nin istek sınırına takılmaz. Olmazsa doğrudan abuse.ch.
-        string? mirrorError = null;
-        if (SignatureMirror.Resolve(settings, _mirrorKey) is { } mirror)
+        // Virüs veritabanı yalnızca DivineGuard'ın imza sunucusundan iner.
+        UpdateResult r = SignatureMirror.Resolve(settings, _mirrorKey) is { } mirror
+            ? await MirrorUpdateAsync(mirror, kind, settings, manifest, now, progress, ct)
+            : new UpdateResult(UpdateStatus.Failed, "İmza sunucusunun adresi geçersiz (https olmalı).", 0, HashDatabase.Load(_paths.BulkHashDb).Count);
+        if (r.Status == UpdateStatus.Failed)
         {
-            var mr = await MirrorUpdateAsync(mirror, kind, settings, manifest, now, progress, ct);
-            if (mr.Status != UpdateStatus.Failed) return mr;
-            mirrorError = mr.Message;
-        }
-
-        var key = settings.EffectiveAuthKey?.Trim();
-        if (string.IsNullOrEmpty(key))
-        {
-            if (mirrorError is null)
-                return new UpdateResult(UpdateStatus.NeedsAuthKey,
-                    "abuse.ch Auth-Key gerekli. Ücretsiz anahtar: https://auth.abuse.ch/ — sonra: divineguard update --auth-key <ANAHTAR>");
-            manifest.LastError = mirrorError;
+            manifest.LastAttempt = now;
+            manifest.LastError = r.Message;
             manifest.Save(_paths);
-            return new UpdateResult(UpdateStatus.Failed, mirrorError + " Doğrudan indirmek için abuse.ch anahtarı yok.", 0,
-                HashDatabase.Load(_paths.BulkHashDb).Count);
         }
-        if (mirrorError is not null) progress?.Report(mirrorError + " Doğrudan abuse.ch'den indiriliyor...");
-
-        var db = HashDatabase.Load(_paths.BulkHashDb);
-
-        // Eski sürümler tam listenin 429'unu genel sınır olarak kaydediyordu; son deneme tam listeyse ona taşı.
-        if (manifest.Format < 2 && manifest.RateLimitedUntil is not null && manifest.LastFullAttempt is { } lf && lf == manifest.LastAttempt)
-        {
-            manifest.FullRateLimitedUntil = manifest.RateLimitedUntil;
-            manifest.RateLimitedUntil = null;
-        }
-
-        if (manifest.RateLimitedUntil is { } until && now < until)
-            return new UpdateResult(UpdateStatus.UpToDate,
-                $"abuse.ch istek sınırı nedeniyle bekleniyor ({until.ToLocalTime():HH:mm}'e kadar).", 0, db.Count);
-
-        bool fullWanted = db.Count == 0 || manifest.LastFullUpdate is null ||
-                          now - manifest.LastFullUpdate > TimeSpan.FromDays(Math.Max(1, settings.FullRefreshDays));
-        // Tam liste çok büyük ve sunucu sık denemeyi cezalandırıyor: başarısız denemeden sonra 24 saat bekle.
-        bool fullAllowed = (manifest.LastFullAttempt is null || now - manifest.LastFullAttempt > FullRetryInterval)
-                           && !(manifest.FullRateLimitedUntil is { } fu && now < fu);
-        if (kind == UpdateKind.Full && manifest.FullRateLimitedUntil is { } fullUntil && now < fullUntil)
-            return new UpdateResult(UpdateStatus.UpToDate,
-                $"abuse.ch tam liste sınırı nedeniyle bekleniyor ({fullUntil.ToLocalTime():dd.MM HH:mm}'e kadar); son 48 saat güncellemesi çalışıyor.", 0, db.Count);
-        bool full = kind switch
-        {
-            UpdateKind.Full => true,
-            UpdateKind.Recent => false,
-            _ => fullWanted && fullAllowed,
-        };
-
-        var last = full ? manifest.LastFullUpdate : manifest.LastRecentUpdate ?? manifest.LastFullUpdate;
-        var min = full ? MinFullInterval : MinRecentInterval;
-        if (last is not null && now - last < min)
-            return new UpdateResult(UpdateStatus.UpToDate,
-                $"İmzalar güncel (son güncelleme {(now - last.Value).TotalMinutes:0} dk önce).", 0, db.Count);
-
-        manifest.LastAttempt = now;
-        if (full) manifest.LastFullAttempt = now;
-        var result = await DownloadAndApplyAsync(full, key, db, manifest, now, progress, ct);
-
-        // Tam liste inmezse boş kalmayalım: en azından son 48 saatin imzalarını yükle.
-        // Tam liste 24 saat sonra tekrar denenir. Tam liste 429 aldıysa da denenir (ayrı sınır); son 48 saat
-        // listesi sınıra takıldıysa hiç denenmez. Elle "güncelle" de tam liste inmezse yedeğe düşer.
-        if (result.Status == UpdateStatus.Failed && full && kind != UpdateKind.Full && manifest.RateLimitedUntil is null)
-        {
-            progress?.Report(result.Message);
-            progress?.Report("Yedek plan: son 48 saatin imzaları yükleniyor...");
-            var fallback = await DownloadAndApplyAsync(false, key, HashDatabase.Load(_paths.BulkHashDb), manifest, now, progress, ct);
-            if (fallback.Status == UpdateStatus.Updated)
-            {
-                manifest.LastError = "Tam liste indirilemedi, son 48 saat yüklendi: " + result.Message;
-                manifest.Save(_paths);
-                return fallback with { Message = fallback.Message + " Tam liste 24 saat sonra tekrar denenecek." };
-            }
-        }
-        return result;
-    }
-
-    private async Task<UpdateResult> DownloadAndApplyAsync(bool full, string key, HashDatabase db, SignatureManifest manifest,
-        DateTimeOffset now, IProgress<string>? progress, CancellationToken ct)
-    {
-        var url = ExportBase + Uri.EscapeDataString(key) + "/" + (full ? "full.csv.zip" : "recent.csv");
-        var tmp = Path.Combine(_paths.SignaturesDir, full ? "download-full.tmp" : "download-recent.tmp");
-        try
-        {
-            progress?.Report(full ? "Tam imza listesi indiriliyor (büyük dosya, birkaç dakika sürebilir)..." : "Son 48 saatin imzaları indiriliyor...");
-            await DownloadAsync(url, tmp, progress, ct);
-
-            progress?.Report("İmzalar işleniyor...");
-            List<(Hash256, string?)> items;
-            await using (var fs = File.OpenRead(tmp))
-                items = full ? ReadZip(fs) : ReadCsv(fs);
-            var r = Apply(full, items, db, manifest, now);
-            manifest.RateLimitedUntil = null;
-            if (full) manifest.FullRateLimitedUntil = null;
-            manifest.Save(_paths);
-            return r;
-        }
-        catch (RateLimitedException rl)
-        {
-            if (full) manifest.FullRateLimitedUntil = now + rl.RetryAfter;
-            else manifest.RateLimitedUntil = now + rl.RetryAfter;
-            manifest.LastError = rl.Message;
-            manifest.Save(_paths);
-            return new UpdateResult(UpdateStatus.Failed, "Güncelleme ertelendi: " + rl.Message, 0, db.Count);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or TaskCanceledException
-                                       && !ct.IsCancellationRequested)
-        {
-            // Hata mesajında Auth-Key görünmesin.
-            var msg = ex.Message.Replace(key, "***", StringComparison.Ordinal);
-            manifest.LastError = msg;
-            manifest.Save(_paths);
-            return new UpdateResult(UpdateStatus.Failed, "Güncelleme başarısız: " + msg, 0, db.Count);
-        }
-        finally
-        {
-            try { File.Delete(tmp); } catch (IOException) { }
-        }
+        return r;
     }
 
     /// <summary>İndirilen imzaları veritabanına işler ve kaydı günceller (kaydı kaydetmek çağıranın işi).</summary>
@@ -226,8 +108,8 @@ public sealed class SignatureUpdater
     }
 
     /// <summary>
-    /// İmza aynasından günceller. Aynanın imzalı listesi (index.json) doğrulanır; dosya listedeki SHA-256 ile aynı ve
-    /// yeterince yeni olmalı. Herhangi bir sorunda <see cref="UpdateStatus.Failed"/> döner, çağıran doğrudan abuse.ch'ye geçer.
+    /// İmza sunucusundan günceller. Sunucunun imzalı listesi (index.json) doğrulanır; dosya listedeki SHA-256 ile aynı ve
+    /// yeterince yeni olmalı. Herhangi bir sorunda <see cref="UpdateStatus.Failed"/> döner; veritabanına dokunulmaz.
     /// </summary>
     private async Task<UpdateResult> MirrorUpdateAsync(string mirror, UpdateKind kind, Settings settings, SignatureManifest manifest,
         DateTimeOffset now, IProgress<string>? progress, CancellationToken ct)
@@ -244,20 +126,20 @@ public sealed class SignatureUpdater
         var tmp = Path.Combine(_paths.SignaturesDir, "download-mirror.tmp");
         try
         {
-            progress?.Report("İmza aynası kontrol ediliyor...");
+            progress?.Report("İmza sunucusu kontrol ediliyor...");
             var indexUrl = SignatureMirror.MalwareBazaarUrl(mirror, "index.json");
             var json = await _http.GetByteArrayAsync(indexUrl, ct);
             var sig = await _http.GetByteArrayAsync(indexUrl + ".sig", ct);
             var index = SignatureMirror.ReadIndex(json, sig, _mirrorKey);
 
-            // Aynada güncel tam liste yoksa (abuse.ch tam listeyi sınırlamış olabilir) ve doğrudan indirecek anahtar da
-            // yoksa boş kalmayalım: aynadaki son 48 saati yükle. Tam liste bir sonraki güncellemede yine denenir.
+            // Sunucuda güncel tam liste yoksa (abuse.ch tam listeyi sınırlamış olabilir) boş kalmayalım: son 48 saati
+            // yükle. Tam liste bir sonraki güncellemede yine denenir.
             string? fallbackNote = null;
-            if (full && kind == UpdateKind.Auto && string.IsNullOrEmpty(settings.EffectiveAuthKey?.Trim()) &&
+            if (full && kind == UpdateKind.Auto &&
                 !(index.Files!.TryGetValue("full.csv.zip", out var f) && now - f.Updated <= SignatureMirror.FullMaxAge))
             {
                 full = false;
-                fallbackNote = " Aynada güncel tam liste yok; tam liste sonraki güncellemede yeniden denenecek.";
+                fallbackNote = " Sunucuda güncel tam liste yok; tam liste sonraki güncellemede yeniden denenecek.";
                 var lastRecent = manifest.LastRecentUpdate ?? manifest.LastFullUpdate;
                 if (lastRecent is not null && now - lastRecent < MinRecentInterval)
                     return new UpdateResult(UpdateStatus.UpToDate,
@@ -266,12 +148,12 @@ public sealed class SignatureUpdater
 
             var name = full ? "full.csv.zip" : "recent.csv";
             if (!index.Files!.TryGetValue(name, out var entry))
-                throw new InvalidDataException($"İmza aynasında {name} yok.");
+                throw new InvalidDataException($"İmza sunucusunda {name} yok.");
             var maxAge = full ? SignatureMirror.FullMaxAge : SignatureMirror.RecentMaxAge;
             if (now - entry.Updated > maxAge)
-                throw new InvalidDataException($"İmza aynası güncel değil ({name}: {entry.Updated.ToLocalTime():dd.MM HH:mm}).");
+                throw new InvalidDataException($"İmza sunucusu güncel değil ({name}: {entry.Updated.ToLocalTime():dd.MM HH:mm}).");
 
-            progress?.Report(full ? "Tam imza listesi aynadan indiriliyor..." : "Son 48 saatin imzaları aynadan indiriliyor...");
+            progress?.Report(full ? "Tam imza listesi indiriliyor..." : "Son 48 saatin imzaları indiriliyor...");
             await DownloadAsync(SignatureMirror.MalwareBazaarUrl(mirror, name), tmp, progress, ct);
 
             progress?.Report("İmzalar işleniyor...");
@@ -279,19 +161,20 @@ public sealed class SignatureUpdater
             await using (var fs = File.OpenRead(tmp))
             {
                 if (!SignatureMirror.Matches(fs, entry))
-                    throw new InvalidDataException("Aynadan inen dosya aynanın imzalı listesiyle eşleşmiyor; kullanılmadı.");
+                    throw new InvalidDataException("İnen dosya imza sunucusunun imzalı listesiyle eşleşmiyor; kullanılmadı.");
                 items = full ? ReadZip(fs) : ReadCsv(fs);
             }
-            var r = Apply(full, items, db, manifest, now, " (imza aynası)");
+            // Son güncelleme zamanı olarak sunucudaki listenin zamanı kaydedilir: sunucu eskirse arayüzde görünür.
+            var r = Apply(full, items, db, manifest, entry.Updated < now ? entry.Updated : now);
             if (fallbackNote is not null) r = r with { Message = r.Message + fallbackNote };
             manifest.LastAttempt = now;
             manifest.Save(_paths);
             return r;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or RateLimitedException
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException
                                        or TaskCanceledException && !ct.IsCancellationRequested)
         {
-            return new UpdateResult(UpdateStatus.Failed, "İmza aynası kullanılamadı: " + ex.Message, 0, db.Count);
+            return new UpdateResult(UpdateStatus.Failed, "İmza sunucusundan güncellenemedi: " + ex.Message, 0, db.Count);
         }
         finally
         {
@@ -300,8 +183,7 @@ public sealed class SignatureUpdater
     }
 
     /// <summary>
-    /// Bağlantı kesilirse kaldığı yerden (HTTP Range) devam eden indirici. abuse.ch sunucusu uzun
-    /// indirmeleri ~30 saniyede kesiyor; tam liste ise yüzlerce MB. If-Range sayesinde dosya sunucuda
+    /// Bağlantı kesilirse kaldığı yerden (HTTP Range) devam eden indirici; tam liste yüzlerce MB. If-Range sayesinde dosya sunucuda
     /// indirme sırasında yeniden üretilirse (saatte bir) karışık parça birleştirilmez, baştan başlanır.
     /// </summary>
     internal async Task DownloadAsync(string url, string dest, IProgress<string>? progress, CancellationToken ct)
@@ -332,16 +214,6 @@ public sealed class SignatureUpdater
             try
             {
                 using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-                if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                    throw new InvalidDataException("Auth-Key geçersiz veya yetkisiz (HTTP " + (int)resp.StatusCode + ").");
-                if (resp.StatusCode == HttpStatusCode.TooManyRequests)
-                {
-                    // Sunucu "yavaşla" diyor: yeniden deneme yok. Retry-After varsa ona, yoksa 1 saate uy.
-                    var wait = resp.Headers.RetryAfter?.Delta
-                               ?? (resp.Headers.RetryAfter?.Date is { } d ? (TimeSpan?)(d - DateTimeOffset.UtcNow) : null)
-                               ?? TimeSpan.FromHours(1);
-                    throw new RateLimitedException(wait < TimeSpan.FromMinutes(5) ? TimeSpan.FromMinutes(5) : wait);
-                }
                 if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && total is not null && have >= total)
                     break;
                 if ((int)resp.StatusCode >= 500)

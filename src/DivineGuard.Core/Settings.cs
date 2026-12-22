@@ -6,12 +6,8 @@ namespace DivineGuard.Core;
 /// <summary>Kalıcı kullanıcı ayarları (settings.json).</summary>
 public sealed class Settings
 {
-    /// <summary>abuse.ch Auth-Key (ücretsiz: https://auth.abuse.ch/). MalwareBazaar indirmeleri için gerekli.</summary>
-    public string? AbuseChAuthKey { get; set; }
-
     /// <summary>
-    /// İmza aynası adresi (https). Boş bırakılırsa (null) DivineGuard'ın kendi aynası, "" yazılırsa ayna kapalı:
-    /// imzalar doğrudan abuse.ch ve ClamAV'dan iner. Ayna ulaşılamazsa ya da güncel değilse de doğrudan indirilir.
+    /// İmza sunucusunun adresi (https). Boşsa DivineGuard'ın kendi imza sunucusu. Virüs veritabanı yalnızca buradan iner.
     /// </summary>
     public string? SignatureServer { get; set; }
 
@@ -100,10 +96,6 @@ public sealed class Settings
 
     /// <summary>Tek satırlık kayıtlar için (detections.jsonl).</summary>
     internal static readonly JsonSerializerOptions JsonLine = new(Json) { WriteIndented = false };
-
-    /// <summary>Ortam değişkeni DIVINEGUARD_ABUSECH_KEY varsa dosyadaki anahtarın önüne geçer.</summary>
-    public string? EffectiveAuthKey =>
-        Environment.GetEnvironmentVariable("DIVINEGUARD_ABUSECH_KEY") is { Length: > 0 } env ? env : AbuseChAuthKey;
 
     /// <summary>
     /// Ayarları okur. Dosya yoksa, bozuksa veya okunamıyorsa varsayılanlar döner; varsayılanlar

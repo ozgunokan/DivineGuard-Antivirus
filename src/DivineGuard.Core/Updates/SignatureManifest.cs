@@ -10,16 +10,9 @@ public sealed class SignatureManifest
     public DateTimeOffset? LastAttempt { get; set; }
     /// <summary>Tam liste en son ne zaman denendi (başarılı ya da değil). Sunucuyu yormamak için kullanılır.</summary>
     public DateTimeOffset? LastFullAttempt { get; set; }
-    /// <summary>Son 48 saat listesi 429 (istek sınırı) aldıysa bu zamana kadar hiç istek gönderilmez.</summary>
-    public DateTimeOffset? RateLimitedUntil { get; set; }
-    /// <summary>
-    /// Tam liste 429 aldıysa bu zamana kadar yalnızca tam liste denenmez; son 48 saat listesi ayrı bir adres,
-    /// abuse.ch onu ayrı sınırlıyor (tam liste sınırına takılmış bir anahtarla saatlik indirilebiliyor).
-    /// </summary>
-    public DateTimeOffset? FullRateLimitedUntil { get; set; }
-    /// <summary>Kayıt biçimi. 2: tam liste ve son 48 saat sınırları ayrı tutuluyor (0.2.7+).</summary>
+    /// <summary>Kayıt biçimi. 3: imzalar yalnızca imza sunucusundan (0.2.9+).</summary>
     public int Format { get; set; }
-    public const int CurrentFormat = 2;
+    public const int CurrentFormat = 3;
     public string? LastError { get; set; }
     public int HashCount { get; set; }
     public int FamilyCount { get; set; }

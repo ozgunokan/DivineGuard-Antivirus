@@ -86,7 +86,6 @@ public sealed record ServiceStatus(
     string? LastUpdateError,
     bool UpdateInProgress,
     string? UpdateProgress,
-    bool HasAuthKey,
     int ThreatsSinceStart,
     int QuarantineCount,
     ThreatAction ThreatAction,
@@ -137,7 +136,7 @@ public sealed record ServiceStatus(
 /// <summary>Karantina öğesinin arayüze gönderilen hali (karartma anahtarı gönderilmez).</summary>
 public sealed record QuarantineInfo(string Id, string OriginalPath, string ThreatName, long Length, DateTimeOffset QuarantinedAt);
 
-/// <summary>Ayarların arayüze gösterilen hali. Auth-Key geri gönderilmez, sadece var olup olmadığı.</summary>
+/// <summary>Ayarların arayüze gösterilen hali.</summary>
 public sealed record SettingsView(
     bool RealTimeEnabled,
     bool ProcessGuardEnabled,
@@ -145,8 +144,6 @@ public sealed record SettingsView(
     int UpdateIntervalMinutes,
     List<string> WatchedFolders,
     IReadOnlyList<string> DefaultWatchedFolders,
-    bool HasAuthKey,
-    string? NewAuthKey = null, // yeni anahtar: sadece settings.set'te, değiştirilecekse doldurulur
     bool DeepScanEnabled = true,
     DeepScan.DeepScanMode DeepScanMode = DeepScan.DeepScanMode.Light,
     List<string>? Exclusions = null,

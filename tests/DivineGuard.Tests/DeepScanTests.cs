@@ -168,7 +168,7 @@ public sealed class DeepScanUnitTests
     [Fact]
     public void Update_config_points_at_private_database_folder()
     {
-        var conf = DeepScanService.BuildUpdateConf(@"C:\veri\engine\db", @"C:\veri\engine\update.log");
+        var conf = DeepScanService.BuildUpdateConf(@"C:\veri\engine\db", @"C:\veri\engine\update.log", "https://ayna.test/clamav");
         Assert.Contains(@"DatabaseDirectory C:\veri\engine\db", conf);
         Assert.Contains(@"UpdateLogFile C:\veri\engine\update.log", conf);
         Assert.DoesNotContain("TCPSocket", conf); // ağ portu yok

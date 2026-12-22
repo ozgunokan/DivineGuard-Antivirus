@@ -65,7 +65,6 @@ int Help()
                                                     Tarar. --all: temiz dosyaları da listeler.
                                                     --quarantine: bulunan tehditleri karantinaya alır.
           divineguard update [--full|--recent]      Virüs veritabanını günceller.
-          divineguard update --auth-key <ANAHTAR>   abuse.ch anahtarını kaydeder ve günceller.
           divineguard info                          Virüs veritabanı ve koruma servisinin durumu.
           divineguard selftest                      EICAR test dizesiyle motoru sınar (diske yazmaz).
           divineguard quarantine list               Karantinadaki dosyaları listeler.
@@ -224,28 +223,7 @@ async Task<int> ScanViaService(IpcClient svc, string target, bool quarantine, Ca
 
 async Task<int> Update(string[] a)
 {
-    int k = Array.IndexOf(a, "--auth-key");
     var client = await ServiceAsync();
-    if (k >= 0)
-    {
-        if (k + 1 >= a.Length || string.IsNullOrWhiteSpace(a[k + 1])) { Error("--auth-key sonrasında anahtar yazın."); return 2; }
-        if (client is not null)
-        {
-            var cur = (await client.SendAsync(IpcCommands.SettingsGet)).As<SettingsView>();
-            if (cur is null) { Error("Servisten ayarlar alınamadı."); return 2; }
-            var set = await client.SendAsync(IpcCommands.SettingsSet,
-                new() { ["settings"] = System.Text.Json.JsonSerializer.Serialize(cur with { NewAuthKey = a[k + 1].Trim() }, IpcJson.Options) });
-            if (!Report(set)) return 2;
-        }
-        else
-        {
-            paths.EnsureCreated();
-            var s = Settings.Load(paths);
-            s.AbuseChAuthKey = a[k + 1].Trim();
-            s.Save(paths);
-        }
-        Console.WriteLine("Auth-Key kaydedildi.");
-    }
 
     var kind = a.Contains("--full") ? UpdateKind.Full : a.Contains("--recent") ? UpdateKind.Recent : UpdateKind.Auto;
 
@@ -296,7 +274,6 @@ int Info()
     Console.WriteLine($"Özel imzalar     : {custom.Count:N0} ({paths.CustomHashList})");
     Console.WriteLine($"Son tam güncelleme: {Fmt(m.LastFullUpdate)}");
     Console.WriteLine($"Son kısa güncelleme: {Fmt(m.LastRecentUpdate)}");
-    Console.WriteLine($"Auth-Key         : {(string.IsNullOrEmpty(Settings.Load(paths).EffectiveAuthKey) ? "yok" : "kayıtlı")}");
     if (m.LastError is not null) Write(ConsoleColor.DarkYellow, $"Son hata         : {m.LastError}\n");
     var live = new IpcClient().GetStatusAsync().GetAwaiter().GetResult();
     string quarantined;
@@ -448,7 +425,7 @@ void PrintSignatureStatus(Scanner scanner)
     var count = hash?.SignatureCount ?? 0;
     Console.WriteLine($"Motorlar: {string.Join(", ", scanner.Engines.Select(e => e.Name))} — {count:N0} hash imzası");
     if (count == 0)
-        Write(ConsoleColor.DarkYellow, "Uyarı: Hash imzası yok. 'divineguard update --auth-key <ANAHTAR>' ile indirin.\n");
+        Write(ConsoleColor.DarkYellow, "Uyarı: Hash imzası yok. 'divineguard update' ile indirin.\n");
 }
 
 static void Write(ConsoleColor color, string text)

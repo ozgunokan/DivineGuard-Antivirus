@@ -48,6 +48,7 @@
                     <RadioButton x:Name="NavQuarantine" Content="Karantina" Tag="&#xE72E;" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" />
                     <RadioButton x:Name="NavHistory" Content="Geçmiş" Tag="&#xE81C;" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" />
                     <RadioButton x:Name="NavSettings" Content="Ayarlar" Tag="&#xE713;" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavAbout" Content="Hakkında" Tag="&#xE946;" Style="{StaticResource NavButton}" GroupName="nav" Checked="Nav_Checked" />
                 </StackPanel>
             </DockPanel>
         </Border>

@@ -1,146 +1,153 @@
 ﻿<UserControl x:Class="DivineGuard.App.Pages.SettingsPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="36,30,36,30" MaxWidth="860" HorizontalAlignment="Left">
+    <DockPanel>
+        <!-- Başlık ve sekmeler -->
+        <StackPanel DockPanel.Dock="Top" Margin="36,30,36,0">
             <TextBlock Text="Ayarlar" Style="{StaticResource H1}" />
-            <TextBlock Text="Korumayı ve güncellemeleri yapılandırın. Kaydederken Windows yönetici onayı ister; böylece zararlı bir program DivineGuard'ı kapatamaz." Style="{StaticResource MutedText}" Margin="0,4,0,22" />
+            <TextBlock Text="Kaydederken Windows yönetici onayı ister; böylece zararlı bir program DivineGuard'ı kapatamaz." Style="{StaticResource MutedText}" Margin="0,4,0,20" />
+            <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="TabProtection" Content="Koruma" GroupName="settingsTab" Style="{StaticResource SubTab}" Checked="Tab_Checked" />
+                <RadioButton x:Name="TabDeep" Content="Derin tarama" GroupName="settingsTab" Style="{StaticResource SubTab}" Checked="Tab_Checked" />
+                <RadioButton x:Name="TabFolders" Content="Klasörler" GroupName="settingsTab" Style="{StaticResource SubTab}" Checked="Tab_Checked" />
+                <RadioButton x:Name="TabUpdates" Content="Güncellemeler" GroupName="settingsTab" Style="{StaticResource SubTab}" Checked="Tab_Checked" />
+            </StackPanel>
+            <Border Height="1" Background="{StaticResource BorderBrush}" />
+        </StackPanel>
 
-
-            <!-- Koruma -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
-                <StackPanel>
-                    <TextBlock Text="Koruma" Style="{StaticResource H2}" Margin="0,0,0,14" />
-                    <CheckBox x:Name="RealTime" Style="{StaticResource ToggleSwitch}">
-                        <StackPanel>
-                            <TextBlock Text="Gerçek zamanlı koruma" FontSize="14" FontWeight="SemiBold" />
-                            <TextBlock Text="Yeni ve değişen dosyalar diske yazılır yazılmaz taranır." Style="{StaticResource MutedText}" />
-                        </StackPanel>
-                    </CheckBox>
-                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
-                    <CheckBox x:Name="ProcessGuard" Style="{StaticResource ToggleSwitch}">
-                        <StackPanel>
-                            <TextBlock Text="Süreç koruması" FontSize="14" FontWeight="SemiBold" />
-                            <TextBlock Text="Başlayan her program taranır; zararlıysa durdurulur." Style="{StaticResource MutedText}" />
-                        </StackPanel>
-                    </CheckBox>
-                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
-                    <CheckBox x:Name="UsbScan" Style="{StaticResource ToggleSwitch}">
-                        <StackPanel>
-                            <TextBlock Text="USB taraması" FontSize="14" FontWeight="SemiBold" />
-                            <TextBlock Text="USB bellek ya da USB disk takılınca bütün sürücü arka planda taranır." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </CheckBox>
-                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
-                    <CheckBox x:Name="AutoUpdate" Style="{StaticResource ToggleSwitch}">
-                        <StackPanel>
-                            <TextBlock Text="Otomatik güncelleme" FontSize="14" FontWeight="SemiBold" />
-                            <TextBlock Text="Yeni DivineGuard sürümleri GitHub'dan indirilir, imzası doğrulanır ve kendiliğinden kurulur (6 saatte bir bakılır)." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </CheckBox>
-                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
-                    <CheckBox x:Name="DeepScan" Style="{StaticResource ToggleSwitch}">
-                        <StackPanel>
-                            <TextBlock Text="Derin tarama" FontSize="14" FontWeight="SemiBold" />
-                            <TextBlock Text="Bayt imzaları; arşivlerin, belgelerin ve paketlenmiş programların içine bakar. Bellekte tutulur." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </CheckBox>
-                    <StackPanel Margin="44,8,0,0" IsEnabled="{Binding IsChecked, ElementName=DeepScan}">
-                        <RadioButton x:Name="DeepLight" GroupName="deep" Style="{StaticResource ChoiceRadio}">
-                            <StackPanel>
-                                <TextBlock Text="Hafif (önerilen) — yaklaşık 650 MB bellek" />
-                                <TextBlock Text="Güncel tehditlerin imzaları (yaklaşık 340 bin)." Style="{StaticResource MutedText}" FontSize="12" />
-                            </StackPanel>
-                        </RadioButton>
-                        <RadioButton x:Name="DeepFull" GroupName="deep" Style="{StaticResource ChoiceRadio}">
-                            <StackPanel>
-                                <TextBlock Text="Tam — yaklaşık 1 GB bellek" />
-                                <TextBlock Text="Eski zararlıların arşivi de dahil (yaklaşık 3,6 milyon imza)." Style="{StaticResource MutedText}" FontSize="12" />
-                            </StackPanel>
-                        </RadioButton>
-                    </StackPanel>
-                    <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
-                    <TextBlock Text="Tehdit bulunduğunda" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
-                    <RadioButton x:Name="ActionQuarantine" GroupName="action" Style="{StaticResource ChoiceRadio}">
-                        <StackPanel>
-                            <TextBlock Text="Karantinaya al (önerilen)" />
-                            <TextBlock Text="Dosya etkisiz hale getirilir; istenirse geri yüklenebilir." Style="{StaticResource MutedText}" FontSize="12" />
-                        </StackPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="ActionReport" GroupName="action" Style="{StaticResource ChoiceRadio}">
-                        <StackPanel>
-                            <TextBlock Text="Sadece bildir" />
-                            <TextBlock Text="Dosyaya dokunulmaz, yalnızca geçmişe kaydedilir." Style="{StaticResource MutedText}" FontSize="12" />
-                        </StackPanel>
-                    </RadioButton>
-                </StackPanel>
-            </Border>
-
-            <!-- İzlenen klasörler -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
-                <StackPanel>
-                    <TextBlock Text="İzlenen klasörler" Style="{StaticResource H2}" Margin="0,0,0,6" />
-                    <TextBlock Text="Gerçek zamanlı korumanın izlediği klasörler, her satıra bir tane. Boş bırakılırsa varsayılanlar kullanılır:"
-                               Style="{StaticResource MutedText}" />
-                    <TextBlock x:Name="DefaultFolders" Style="{StaticResource MutedText}" FontFamily="Cascadia Mono, Consolas" FontSize="12" Margin="0,6,0,10" />
-                    <TextBox x:Name="Folders" AcceptsReturn="True" MinHeight="70" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto"
-                             FontFamily="Cascadia Mono, Consolas" FontSize="12.5" />
-                </StackPanel>
-            </Border>
-
-            <!-- Tarama dışında bırakılanlar -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
-                <StackPanel>
-                    <TextBlock Text="Tarama dışında bırakılanlar" Style="{StaticResource H2}" Margin="0,0,0,6" />
-                    <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap"
-                               Text="Bu klasör ve dosyalar hiçbir taramada okunmaz ve temiz sayılır; içlerindeki programlar App Control'de de çalışabilir. Yalnızca güvendiğiniz yerleri ekleyin (ör. derleme klasörleri, büyük oyun klasörleri). Her satıra bir tam yol; klasör altındaki her şeyi kapsar." />
-                    <StackPanel Orientation="Horizontal" Margin="0,10,0,8">
-                        <Button Content="Klasör ekle..." Style="{StaticResource LinkButton}" Click="AddExcludedFolder_Click" Margin="0,0,18,0" />
-                        <Button Content="Dosya ekle..." Style="{StaticResource LinkButton}" Click="AddExcludedFile_Click" />
-                    </StackPanel>
-                    <TextBox x:Name="Exclusions" AcceptsReturn="True" MinHeight="60" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto"
-                             FontFamily="Cascadia Mono, Consolas" FontSize="12.5" />
-                </StackPanel>
-            </Border>
-
-            <!-- Güncellemeler -->
-            <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
-                <StackPanel>
-                    <TextBlock Text="Virüs veritabanı güncellemeleri" Style="{StaticResource H2}" Margin="0,0,0,6" />
-                    <TextBlock Style="{StaticResource MutedText}">
-                        İmzalar abuse.ch MalwareBazaar'dan indirilir. Bunun için ücretsiz bir Auth-Key gerekir.
-                    </TextBlock>
-                    <Button Content="Ücretsiz anahtar al: auth.abuse.ch" Style="{StaticResource LinkButton}" Click="GetKey_Click" Margin="0,6,0,14" HorizontalAlignment="Left" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="24" />
-                            <ColumnDefinition Width="200" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel>
-                            <TextBlock x:Name="KeyLabel" Text="AUTH-KEY" Style="{StaticResource Label}" Margin="0,0,0,6" />
-                            <PasswordBox x:Name="AuthKey" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Text="KONTROL ARALIĞI (DAKİKA, 0 = KAPALI)" Style="{StaticResource Label}" Margin="0,0,0,6" />
-                            <TextBox x:Name="Interval" />
-                        </StackPanel>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <DockPanel Margin="0,4,0,20">
+        <!-- Kaydet: her sekmede görünür, bütün sekmelerdeki değişiklikleri birlikte kaydeder -->
+        <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="36,14,36,16">
+            <DockPanel>
                 <Button x:Name="SaveButton" DockPanel.Dock="Left" Content="Kaydet ve uygula" Style="{StaticResource PrimaryButton}" Click="Save_Click" MinWidth="180" />
                 <TextBlock x:Name="SaveResult" VerticalAlignment="Center" Margin="16,0,0,0" TextWrapping="Wrap" />
             </DockPanel>
+        </Border>
 
-            <!-- Hakkında -->
-            <Border Style="{StaticResource CardBorder}">
-                <StackPanel>
-                    <TextBlock Text="Hakkında" Style="{StaticResource H2}" Margin="0,0,0,10" />
-                    <TextBlock x:Name="About" Style="{StaticResource MutedText}" LineHeight="20" />
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Grid Margin="36,22,36,24" MaxWidth="860" HorizontalAlignment="Left">
+
+                <!-- Koruma -->
+                <StackPanel x:Name="PanelProtection">
+                    <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                        <StackPanel>
+                            <CheckBox x:Name="RealTime" Style="{StaticResource ToggleSwitch}">
+                                <StackPanel>
+                                    <TextBlock Text="Gerçek zamanlı koruma" FontSize="14" FontWeight="SemiBold" />
+                                    <TextBlock Text="Yeni ve değişen dosyalar diske yazılır yazılmaz taranır." Style="{StaticResource MutedText}" />
+                                </StackPanel>
+                            </CheckBox>
+                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
+                            <CheckBox x:Name="ProcessGuard" Style="{StaticResource ToggleSwitch}">
+                                <StackPanel>
+                                    <TextBlock Text="Süreç koruması" FontSize="14" FontWeight="SemiBold" />
+                                    <TextBlock Text="Başlayan her program taranır; zararlıysa durdurulur." Style="{StaticResource MutedText}" />
+                                </StackPanel>
+                            </CheckBox>
+                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
+                            <CheckBox x:Name="UsbScan" Style="{StaticResource ToggleSwitch}">
+                                <StackPanel>
+                                    <TextBlock Text="USB taraması" FontSize="14" FontWeight="SemiBold" />
+                                    <TextBlock Text="USB bellek ya da USB disk takılınca bütün sürücü arka planda taranır." Style="{StaticResource MutedText}" />
+                                </StackPanel>
+                            </CheckBox>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardBorder}">
+                        <StackPanel>
+                            <TextBlock Text="Tehdit bulunduğunda" Style="{StaticResource H2}" Margin="0,0,0,10" />
+                            <RadioButton x:Name="ActionQuarantine" GroupName="action" Style="{StaticResource ChoiceRadio}">
+                                <StackPanel>
+                                    <TextBlock Text="Karantinaya al (önerilen)" />
+                                    <TextBlock Text="Dosya etkisiz hale getirilir; istenirse geri yüklenebilir." Style="{StaticResource MutedText}" FontSize="12" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="ActionReport" GroupName="action" Style="{StaticResource ChoiceRadio}">
+                                <StackPanel>
+                                    <TextBlock Text="Sadece bildir" />
+                                    <TextBlock Text="Dosyaya dokunulmaz, yalnızca geçmişe kaydedilir." Style="{StaticResource MutedText}" FontSize="12" />
+                                </StackPanel>
+                            </RadioButton>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+
+                <!-- Derin tarama -->
+                <StackPanel x:Name="PanelDeep" Visibility="Collapsed">
+                    <Border Style="{StaticResource CardBorder}">
+                        <StackPanel>
+                            <CheckBox x:Name="DeepScan" Style="{StaticResource ToggleSwitch}">
+                                <StackPanel>
+                                    <TextBlock Text="Derin tarama" FontSize="14" FontWeight="SemiBold" />
+                                    <TextBlock Text="Bayt imzaları; arşivlerin, belgelerin ve paketlenmiş programların içine bakar. Bellekte tutulur." Style="{StaticResource MutedText}" />
+                                </StackPanel>
+                            </CheckBox>
+                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,14" />
+                            <TextBlock Text="İmza seti" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <StackPanel IsEnabled="{Binding IsChecked, ElementName=DeepScan}">
+                                <RadioButton x:Name="DeepLight" GroupName="deep" Style="{StaticResource ChoiceRadio}">
+                                    <StackPanel>
+                                        <TextBlock Text="Hafif (önerilen) — yaklaşık 650 MB bellek" />
+                                        <TextBlock Text="Güncel tehditlerin imzaları (yaklaşık 340 bin)." Style="{StaticResource MutedText}" FontSize="12" />
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="DeepFull" GroupName="deep" Style="{StaticResource ChoiceRadio}">
+                                    <StackPanel>
+                                        <TextBlock Text="Tam — yaklaşık 1 GB bellek" />
+                                        <TextBlock Text="Eski zararlıların arşivi de dahil (yaklaşık 3,6 milyon imza)." Style="{StaticResource MutedText}" FontSize="12" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Klasörler -->
+                <StackPanel x:Name="PanelFolders" Visibility="Collapsed">
+                    <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="İzlenen klasörler" Style="{StaticResource H2}" Margin="0,0,0,6" />
+                            <TextBlock Text="Gerçek zamanlı korumanın izlediği klasörler, her satıra bir tane. Boş bırakılırsa varsayılanlar kullanılır:"
+                                       Style="{StaticResource MutedText}" />
+                            <TextBlock x:Name="DefaultFolders" Style="{StaticResource MutedText}" FontFamily="Cascadia Mono, Consolas" FontSize="12" Margin="0,6,0,10" />
+                            <TextBox x:Name="Folders" AcceptsReturn="True" MinHeight="70" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto"
+                                     FontFamily="Cascadia Mono, Consolas" FontSize="12.5" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardBorder}">
+                        <StackPanel>
+                            <TextBlock Text="Tarama dışında bırakılanlar" Style="{StaticResource H2}" Margin="0,0,0,6" />
+                            <TextBlock Style="{StaticResource MutedText}"
+                                       Text="Bu klasör ve dosyalar hiçbir taramada okunmaz ve temiz sayılır; içlerindeki programlar App Control'de de çalışabilir. Yalnızca güvendiğiniz yerleri ekleyin (ör. derleme klasörleri, büyük oyun klasörleri). Her satıra bir tam yol; klasör altındaki her şeyi kapsar." />
+                            <StackPanel Orientation="Horizontal" Margin="0,10,0,8">
+                                <Button Content="Klasör ekle..." Style="{StaticResource LinkButton}" Click="AddExcludedFolder_Click" Margin="0,0,18,0" />
+                                <Button Content="Dosya ekle..." Style="{StaticResource LinkButton}" Click="AddExcludedFile_Click" />
+                            </StackPanel>
+                            <TextBox x:Name="Exclusions" AcceptsReturn="True" MinHeight="60" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto"
+                                     FontFamily="Cascadia Mono, Consolas" FontSize="12.5" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Güncellemeler -->
+                <StackPanel x:Name="PanelUpdates" Visibility="Collapsed">
+                    <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
+                        <CheckBox x:Name="AutoUpdate" Style="{StaticResource ToggleSwitch}">
+                            <StackPanel>
+                                <TextBlock Text="DivineGuard'ı otomatik güncelle" FontSize="14" FontWeight="SemiBold" />
+                                <TextBlock Text="Yeni DivineGuard sürümleri GitHub'dan indirilir, imzası doğrulanır ve kendiliğinden kurulur (6 saatte bir bakılır)." Style="{StaticResource MutedText}" />
+                            </StackPanel>
+                        </CheckBox>
+                    </Border>
+                    <Border Style="{StaticResource CardBorder}">
+                        <StackPanel>
+                            <TextBlock Text="Virüs veritabanı" Style="{StaticResource H2}" Margin="0,0,0,6" />
+                            <TextBlock Style="{StaticResource MutedText}"
+                                       Text="Virüs veritabanı DivineGuard imza sunucusundan kendiliğinden güncellenir; ayar gerekmez. İnen her dosyanın imzası doğrulanır." />
+                            <TextBlock x:Name="DbStatus" Style="{StaticResource MutedText}" Margin="0,10,0,0" LineHeight="20" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </DockPanel>
 </UserControl>
