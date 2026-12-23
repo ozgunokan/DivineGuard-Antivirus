@@ -1,6 +1,9 @@
-# İmza aynası: MalwareBazaar listelerini (saatte bir son 48 saat, günde bir tam liste) ve ClamAV veritabanını
-# (4 saatte bir, Cisco'nun resmi aracı cvdupdate ile) çekip Altare'deki sandbox'a (Caddy dosya sunucusu) yükler. DivineGuard
-# bilgisayarları abuse.ch anahtarı olmadan buradan indirir; ayna ulaşılamazsa ya da eskiyse doğrudan indirir.
+# İmza sunucusu: MalwareBazaar listelerini (her çalıştırmada son 48 saat, günde bir tam liste) ve ClamAV veritabanını
+# (en fazla 3 saatte bir, Cisco'nun resmi aracı cvdupdate ile) çekip Altare'deki sandbox'a (Caddy dosya sunucusu) yükler.
+# DivineGuard bilgisayarları imzaları yalnızca buradan indirir.
+#
+# GitHub zamanlanmış çalıştırmaları saatlerce geciktirebilir ya da atlayabilir. Bu yüzden hiçbir iş belirli bir saate
+# bağlı değildir: neyin çekileceğine son başarılı çekimin yaşına göre karar verilir.
 #
 # Güven: ClamAV dosyaları Cisco imzalıdır, DivineGuard'ın güncelleyicisi bunu kendisi doğrular. MalwareBazaar
 # dosyalarının özetleri index.json'da durur; index.json SIGNATURES_SIGNING_KEY ile imzalanır (sürüm imzalama
@@ -63,38 +66,50 @@ jobs:
 
       # Önceki çalıştırmanın durumu: ClamAV veritabanı (yalnızca değişen dosyalar iner) ve son tam listenin kaydı.
       # Durum sunucudan değil önbellekten okunur: sunucudaki bir değişikliği yeniden imzalamamalıyız.
-      - uses: actions/cache@v4
+      # Kaydetme ayrı adımda, yüklemeden sonra: durum her zaman sunucudaki dosyaları anlatır.
+      - uses: actions/cache/restore@v4
         with:
           path: state
-          key: signatures-${{ github.run_id }}
+          key: signatures-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: signatures-
 
       - name: Bu çalıştırmada neler çekilecek
         id: plan
+        env:
+          FORCE: ${{ inputs.full }}
         run: |
           mkdir -p state/clamav state/mb
-          hour=$(date -u +%H)
+          now=$(date +%s)
+          stamp() { cat "$1" 2>/dev/null || echo 0; }
+          updated() { if [ -f "$1" ]; then date -d "$(jq -r .updated "$1")" +%s; else echo 0; fi; }
           full=false; clam=false
-          # Tam liste günde bir (abuse.ch sık denemeyi saatlerce engelliyor). Hiç yoksa en fazla 6 saatte bir dene.
-          last=$(cat state/mb/full-attempt 2>/dev/null || echo 0)
-          if [ "${{ inputs.full }}" = "true" ] || [ "$hour" = "02" ] || { [ ! -f state/mb/full.json ] && [ $(( $(date +%s) - last )) -gt 21600 ]; }; then
-            full=true; date +%s > state/mb/full-attempt
-          fi
-          if [ "${{ inputs.full }}" = "true" ] || [ ! -f state/clamav/main.cvd ] || [ $((10#$hour % 4)) = 1 ]; then clam=true; fi
+          # Tam liste 20 saatten eskiyse (bilgisayarlar 3 günden eskisini kabul etmez); başarısız denemeler arasında en az 5 saat.
+          if [ $(( now - $(updated state/mb/full.json) )) -gt 72000 ] && [ $(( now - $(stamp state/mb/full-attempt) )) -gt 18000 ]; then full=true; fi
+          if [ ! -f state/clamav/main.cvd ] || [ $(( now - $(stamp state/clamav-checked) )) -gt 10800 ]; then clam=true; fi
+          if [ "$FORCE" = "true" ]; then full=true; clam=true; fi
+          if [ "$full" = true ]; then echo "$now" > state/mb/full-attempt; fi
           echo "full=$full" >> "$GITHUB_OUTPUT"; echo "clam=$clam" >> "$GITHUB_OUTPUT"
           echo "Tam liste: $full, ClamAV: $clam"
 
       - name: MalwareBazaar son 48 saat
+        continue-on-error: true   # inmezse sunucudaki önceki liste kalır; ClamAV ve tam liste yine güncellenir
         env:
           KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
         run: |
-          mkdir -p out
-          curl -fsS --retry 3 --max-time 300 -o out/recent.csv "https://mb-api.abuse.ch/v2/files/exports/$KEY/recent.csv" \
-            || { echo "::error::recent.csv indirilemedi"; exit 1; }
-          n=$(grep -cE '[0-9a-f]{64}' out/recent.csv || true)
-          [ "$n" -gt 0 ] || { echo "::error::recent.csv içinde imza yok: $(head -c 200 out/recent.csv)"; exit 1; }
+          # abuse.ch bazen boş yanıt veriyor: bekleyip yeniden dene.
+          mkdir -p out; f=out/recent.csv; n=0
+          for wait in 30 60 120 240 0; do
+            rm -f "$f"; rc=0
+            code=$(curl -sS --max-time 120 -o "$f" -w '%{http_code}' "https://mb-api.abuse.ch/v2/files/exports/$KEY/recent.csv") || rc=$?
+            if [ "$rc" = 0 ] && [ "$code" = 200 ]; then n=$(grep -cE '[0-9a-f]{64}' "$f" || true); fi
+            if [ "$n" -gt 0 ]; then break; fi
+            echo "Liste gelmedi (curl $rc, HTTP $code, $(stat -c%s "$f" 2>/dev/null || echo 0) bayt)."
+            case "$code" in 401|403) break;; esac
+            sleep "$wait"
+          done
+          [ "$n" -gt 0 ] || { rm -f "$f"; echo "::warning::recent.csv indirilemedi (HTTP $code); sunucudaki önceki liste kalıyor"; exit 1; }
           echo "recent.csv: $n imza"
-          jq -n --arg sha "$(sha256sum out/recent.csv | cut -d' ' -f1)" --argjson size "$(stat -c%s out/recent.csv)" \
+          jq -n --arg sha "$(sha256sum "$f" | cut -d' ' -f1)" --argjson size "$(stat -c%s "$f")" \
             --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{sha256:$sha,size:$size,updated:$t}' > state/mb/recent.json
 
       - name: MalwareBazaar tam liste
@@ -123,15 +138,18 @@ jobs:
 
       - name: ClamAV veritabanı
         if: steps.plan.outputs.clam == 'true'
-        continue-on-error: true   # ClamAV sunucusu bazen yoğun; 4 saat sonra tekrar denenir
+        continue-on-error: true   # ClamAV sunucusu bazen yoğun; sonraki çalıştırmada tekrar denenir
         run: |
           pip install --quiet cvdupdate
           cvd config set --dbdir "$PWD/state/clamav" --logdir "$PWD/state/cvd-logs"
           cvd update
+          date +%s > state/clamav-checked
           ls -la state/clamav
 
       - name: Listeyi oluştur
         run: |
+          mkdir -p out
+          [ -f state/mb/recent.json ] || { echo "::error::Son 48 saat listesi hiç indirilemedi"; exit 1; }
           if [ -f state/mb/full.json.new ]; then mv -f state/mb/full.json.new state/mb/full.json; fi
           if [ -f state/mb/full.json ]; then
             jq -c -n --slurpfile r state/mb/recent.json --slurpfile f state/mb/full.json '{format:1,files:{"recent.csv":$r[0],"full.csv.zip":$f[0]}}' > out/index.json
@@ -158,10 +176,12 @@ jobs:
           Write-Host "Liste imzalandı ve doğrulandı."
 
       - name: Sunucuya yükle
+        id: upload
         run: |
           # Sandbox yeniden başladıysa dosya sunucusu kapanmıştır: aç.
           ssh ayna /usr/local/bin/imza-sunucu
-          mkdir -p out/mb && cp out/recent.csv out/mb/
+          mkdir -p out/mb
+          if [ -f out/recent.csv ]; then cp out/recent.csv out/mb/; fi
           if [ -f out/full.csv.zip ]; then cp out/full.csv.zip out/mb/; fi
           # rsync her dosyayı geçici adla yazıp sonunda yerine koyar. Önce veriler, en son imzalı liste.
           if [ -f state/clamav/main.cvd ]; then
@@ -180,10 +200,28 @@ jobs:
       # GitHub, 60 gün etkinlik olmayan herkese açık depolarda zamanlanmış iş akışlarını kapatır. Haftada bir
       # iş akışını yeniden etkinleştirerek sayacı sıfırla.
       - name: Zamanlamayı açık tut
-        if: github.event_name == 'schedule' && github.run_attempt == 1
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(date -u +%u%H)" = "103" ]; then
-            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/signatures.yml/enable" && echo "Zamanlama yenilendi."
+          if [ $(( $(date +%s) - $(cat state/schedule-renewed 2>/dev/null || echo 0) )) -gt 604800 ]; then
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/signatures.yml/enable"
+            date +%s > state/schedule-renewed; echo "Zamanlama yenilendi."
           fi
+
+      - name: Durumu kaydet
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: signatures-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Tek seferlik aksaklık çalıştırmayı kırmızı yapmaz; uzun sürerse yapar ve GitHub e-posta gönderir.
+      - name: Listeler çok eskimiş mi
+        run: |
+          now=$(date +%s); bad=0
+          check() { if [ $(( now - $2 )) -gt $(( $3 * 3600 )) ]; then echo "::error::$1 $3 saatten uzun süredir güncellenemedi"; bad=1; fi; }
+          check "Son 48 saat listesi" "$(date -d "$(jq -r .updated state/mb/recent.json)" +%s)" 24
+          if [ -f state/mb/full.json ]; then check "Tam liste" "$(date -d "$(jq -r .updated state/mb/full.json)" +%s)" 48; else echo "::warning::Tam liste henüz hiç indirilemedi"; fi
+          check "ClamAV veritabanı" "$(cat state/clamav-checked 2>/dev/null || echo 0)" 24
+          exit $bad

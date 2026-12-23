@@ -199,7 +199,7 @@ Sürüm imzası GitHub Actions'ta `UPDATE_SIGNING_KEY` sırrıyla atılır. Sır
 
 ## İmzalar
 
-- **İmza sunucusu:** `https://divineguard-sign.go.altare.global`. Virüs veritabanı yalnızca buradan iner (0.2.9+; 0.2.8'de doğrudan abuse.ch/ClamAV yedeği vardı, kaldırıldı). GitHub Actions ([`.github/workflows/signatures.yml`](.github/workflows/signatures.yml)) saatte bir abuse.ch MalwareBazaar listelerini, 4 saatte bir ClamAV veritabanını çekip buraya koyar. Bilgisayarlarda anahtar ya da ayar gerekmez.
+- **İmza sunucusu:** `https://divineguard-sign.go.altare.global`. Virüs veritabanı yalnızca buradan iner (0.2.9+; 0.2.8'de doğrudan abuse.ch/ClamAV yedeği vardı, kaldırıldı). GitHub Actions ([`.github/workflows/signatures.yml`](.github/workflows/signatures.yml)) abuse.ch MalwareBazaar listelerini ve ClamAV veritabanını çekip buraya koyar. Saatte bir çalışmaya ayarlıdır, ama GitHub çalıştırmaları birkaç saat geciktirebilir; bu yüzden neyin çekileceğine saate göre değil, listelerin yaşına göre karar verilir. Bilgisayarlarda anahtar ya da ayar gerekmez.
   - MalwareBazaar listeleri sunucunun imzalı listesiyle (`index.json` + `.sig`, ECDSA P-256, DivineGuard'a gömülü açık anahtar) doğrulanır: dosyanın SHA-256'sı ve boyutu tutmalı; son 48 saat listesi 3 günden, tam liste 3 günden eski olmamalı. Tutmazsa hiçbir şey yüklenmez, bir sonraki güncellemede yeniden denenir. ClamAV dosyaları Cisco Talos'un kendi imzasıyla doğrulanır.
   - "Son güncelleme" zamanı sunucudaki listenin zamanıdır; sunucu güncellenmezse arayüzde görünür.
 - **Son 48 saat listesi** saatte bir çekilir ve veritabanına eklenir; veritabanı her gün yeni zararlılarla büyür.
