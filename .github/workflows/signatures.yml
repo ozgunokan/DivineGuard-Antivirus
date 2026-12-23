@@ -194,12 +194,24 @@ jobs:
         run: |
           curl -fsS --retry 3 -o /tmp/index.json "$MIRROR_URL/malwarebazaar/index.json"
           cmp /tmp/index.json out/index.json && echo "Ayna güncel: $MIRROR_URL"
+          # Aradaki önbellek (Cloudflare) eski dosya verirse bilgisayarlar listeyi reddeder: inen dosya listeyle uyuşmalı.
+          curl -fsS --retry 3 -o /tmp/recent.csv "$MIRROR_URL/malwarebazaar/recent.csv"
+          want=$(jq -r '.files["recent.csv"].sha256' out/index.json); got=$(sha256sum /tmp/recent.csv | cut -d' ' -f1)
+          [ "$want" = "$got" ] || { echo "::error::Herkese açık recent.csv imzalı listeyle uyuşmuyor (önbellekte eski dosya olabilir)"; exit 1; }
+          # Tam liste 235 MB: indirmeden yalnızca boyutuna bak.
+          want=$(jq -r '.files["full.csv.zip"].size // empty' out/index.json)
+          if [ -n "$want" ]; then
+            got=$(curl -fsSI --retry 3 "$MIRROR_URL/malwarebazaar/full.csv.zip" | tr -d '\r' | awk 'tolower($1)=="content-length:"{print $2}')
+            [ "$want" = "$got" ] || { echo "::error::Herkese açık full.csv.zip imzalı listeyle uyuşmuyor ($got bayt, beklenen $want)"; exit 1; }
+          fi
+          echo "Dosyalar imzalı listeyle uyuşuyor."
           curl -fsS -o /dev/null -r 0-511 "$MIRROR_URL/clamav/daily.cvd" && echo "ClamAV dosyaları erişilebilir." \
             || echo "::warning::clamav/daily.cvd herkese açık adreste görünmüyor"
 
       # GitHub, 60 gün etkinlik olmayan herkese açık depolarda zamanlanmış iş akışlarını kapatır. Haftada bir
       # iş akışını yeniden etkinleştirerek sayacı sıfırla.
       - name: Zamanlamayı açık tut
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
